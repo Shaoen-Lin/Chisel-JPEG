@@ -3,6 +3,110 @@ package jpeg
 import chisel3._
 import chisel3.util._
 
+// ==================================================================
+// Shared Huffman Tables (Pure Data)
+// ==================================================================
+object HuffmanTables {
+  // 原始資料：(RunSize, Code, Length)
+  val lumAcEntries = Seq(
+    (0x00, 0x0A, 4), (0x01, 0x00, 2), (0x02, 0x01, 2), (0x03, 0x04, 3),
+    (0x04, 0x0B, 4), (0x05, 0x1A, 5), (0x06, 0x78, 7), (0x07, 0xF8, 8),
+    (0x08, 0x3F6, 10), (0x09, 0xFF82, 16), (0x0A, 0xFF83, 16), 
+    (0x11, 0x0C, 4), (0x12, 0x1B, 5), (0x13, 0x79, 7), (0x14, 0x1F6, 9), (0x15, 0x7F6, 11),
+    (0x16, 0xFF84, 16), (0x17, 0xFF85, 16), (0x18, 0xFF86, 16), (0x19, 0xFF87, 16), (0x1A, 0xFF88, 16),
+    (0x21, 0x1C, 5), (0x22, 0xF9, 8), (0x23, 0x3F7, 10), (0x24, 0xFF4, 12), (0x25, 0xFF89, 16),
+    (0x26, 0xFF8A, 16), (0x27, 0xFF8B, 16), (0x28, 0xFF8C, 16), (0x29, 0xFF8D, 16), (0x2A, 0xFF8E, 16),
+    (0x31, 0x3A, 6), (0x32, 0x1F7, 9), (0x33, 0xFF5, 12), (0x34, 0xFF8F, 16), (0x35, 0xFF90, 16),
+    (0x36, 0xFF91, 16), (0x37, 0xFF92, 16), (0x38, 0xFF93, 16), (0x39, 0xFF94, 16), (0x3A, 0xFF95, 16),
+    (0x41, 0x3B, 6), (0x42, 0x3F8, 10), (0x43, 0xFF96, 16), (0x44, 0xFF97, 16), (0x45, 0xFF98, 16),
+    (0x46, 0xFF99, 16), (0x47, 0xFF9A, 16), (0x48, 0xFF9B, 16), (0x49, 0xFF9C, 16), (0x4A, 0xFF9D, 16),
+    (0x51, 0x7A, 7), (0x52, 0x7F7, 11), (0x53, 0xFF9E, 16), (0x54, 0xFF9F, 16), (0x55, 0xFFA0, 16),
+    (0x56, 0xFFA1, 16), (0x57, 0xFFA2, 16), (0x58, 0xFFA3, 16), (0x59, 0xFFA4, 16), (0x5A, 0xFFA5, 16),
+    (0x61, 0x7B, 7), (0x62, 0xFF6, 12), (0x63, 0xFFA6, 16), (0x64, 0xFFA7, 16), (0x65, 0xFFA8, 16),
+    (0x66, 0xFFA9, 16), (0x67, 0xFFAA, 16), (0x68, 0xFFAB, 16), (0x69, 0xFFAC, 16), (0x6A, 0xFFAD, 16),
+    (0x71, 0xFA, 8), (0x72, 0xFF7, 12), (0x73, 0xFFAE, 16), (0x74, 0xFFAF, 16), (0x75, 0xFFB0, 16),
+    (0x76, 0xFFB1, 16), (0x77, 0xFFB2, 16), (0x78, 0xFFB3, 16), (0x79, 0xFFB4, 16), (0x7A, 0xFFB5, 16),
+    (0x81, 0x1F8, 9), (0x82, 0x7FC0, 15), (0x83, 0xFFB6, 16), (0x84, 0xFFB7, 16), (0x85, 0xFFB8, 16),
+    (0x86, 0xFFB9, 16), (0x87, 0xFFBA, 16), (0x88, 0xFFBB, 16), (0x89, 0xFFBC, 16), (0x8A, 0xFFBD, 16),
+    (0x91, 0x1F9, 9), (0x92, 0xFFBE, 16), (0x93, 0xFFBF, 16), (0x94, 0xFFC0, 16), (0x95, 0xFFC1, 16),
+    (0x96, 0xFFC2, 16), (0x97, 0xFFC3, 16), (0x98, 0xFFC4, 16), (0x99, 0xFFC5, 16), (0x9A, 0xFFC6, 16),
+    (0xA1, 0x1FA, 9), (0xA2, 0xFFC7, 16), (0xA3, 0xFFC8, 16), (0xA4, 0xFFC9, 16), (0xA5, 0xFFCA, 16),
+    (0xA6, 0xFFCB, 16), (0xA7, 0xFFCC, 16), (0xA8, 0xFFCD, 16), (0xA9, 0xFFCE, 16), (0xAA, 0xFFCF, 16),
+    (0xB1, 0x3F9, 10), (0xB2, 0xFFD0, 16), (0xB3, 0xFFD1, 16), (0xB4, 0xFFD2, 16), (0xB5, 0xFFD3, 16),
+    (0xB6, 0xFFD4, 16), (0xB7, 0xFFD5, 16), (0xB8, 0xFFD6, 16), (0xB9, 0xFFD7, 16), (0xBA, 0xFFD8, 16),
+    (0xC1, 0x3FA, 10), (0xC2, 0xFFD9, 16), (0xC3, 0xFFDA, 16), (0xC4, 0xFFDB, 16), (0xC5, 0xFFDC, 16),
+    (0xC6, 0xFFDD, 16), (0xC7, 0xFFDE, 16), (0xC8, 0xFFDF, 16), (0xC9, 0xFFE0, 16), (0xCA, 0xFFE1, 16),
+    (0xD1, 0x7F8, 11), (0xD2, 0xFFE2, 16), (0xD3, 0xFFE3, 16), (0xD4, 0xFFE4, 16), (0xD5, 0xFFE5, 16),
+    (0xD6, 0xFFE6, 16), (0xD7, 0xFFE7, 16), (0xD8, 0xFFE8, 16), (0xD9, 0xFFE9, 16), (0xDA, 0xFFEA, 16),
+    (0xE1, 0x3FE0, 14), (0xE2, 0xFFEB, 16), (0xE3, 0xFFEC, 16), (0xE4, 0xFFED, 16), (0xE5, 0xFFEE, 16),
+    (0xE6, 0xFFEF, 16), (0xE7, 0xFFF0, 16), (0xE8, 0xFFF1, 16), (0xE9, 0xFFF2, 16), (0xEA, 0xFFF3, 16),
+    (0xF1, 0x7FC1, 15), (0xF2, 0xFFF4, 16), (0xF3, 0xFFF5, 16), (0xF4, 0xFFF6, 16), (0xF5, 0xFFF7, 16),
+    (0xF6, 0xFFF8, 16), (0xF7, 0xFFF9, 16), (0xF8, 0xFFFA, 16), (0xF9, 0xFFFB, 16), (0xFA, 0xFFFC, 16),
+    (0xF0, 0x7F9, 11)
+  )
+
+  val chrAcEntries = Seq(
+    (0x00, 0x00, 2), (0x01, 0x01, 2), (0x02, 0x04, 3), (0x03, 0x0A, 4),
+    (0x04, 0x18, 5), (0x05, 0x19, 5), (0x06, 0x38, 6), (0x07, 0x78, 7),
+    (0x08, 0x1F4, 9), (0x09, 0x3F6, 10), (0x0A, 0xFF4, 12), 
+    (0x11, 0x0B, 4), (0x12, 0x39, 6), (0x13, 0xF6, 8), (0x14, 0x1F5, 9), (0x15, 0x7F6, 11),
+    (0x16, 0xFF5, 12), (0x17, 0xFF88, 16), (0x18, 0xFF89, 16), (0x19, 0xFF8A, 16), (0x1A, 0xFF8B, 16),
+    (0x21, 0x1A, 5), (0x22, 0xF7, 8), (0x23, 0x3F7, 10), (0x24, 0xFF6, 12), (0x25, 0x7FC2, 15),
+    (0x26, 0xFF8C, 16), (0x27, 0xFF8D, 16), (0x28, 0xFF8E, 16), (0x29, 0xFF8F, 16), (0x2A, 0xFF90, 16),
+    (0x31, 0x1B, 5), (0x32, 0xF8, 8), (0x33, 0x3F8, 10), (0x34, 0xFF7, 12), (0x35, 0xFF91, 16),
+    (0x36, 0xFF92, 16), (0x37, 0xFF93, 16), (0x38, 0xFF94, 16), (0x39, 0xFF95, 16), (0x3A, 0xFF96, 16),
+    (0x41, 0x3A, 6), (0x42, 0x1F6, 9), (0x43, 0xFF97, 16), (0x44, 0xFF98, 16), (0x45, 0xFF99, 16),
+    (0x46, 0xFF9A, 16), (0x47, 0xFF9B, 16), (0x48, 0xFF9C, 16), (0x49, 0xFF9D, 16), (0x4A, 0xFF9E, 16),
+    (0x51, 0x3B, 6), (0x52, 0x3F9, 10), (0x53, 0xFF9F, 16), (0x54, 0xFFA0, 16), (0x55, 0xFFA1, 16),
+    (0x56, 0xFFA2, 16), (0x57, 0xFFA3, 16), (0x58, 0xFFA4, 16), (0x59, 0xFFA5, 16), (0x5A, 0xFFA6, 16),
+    (0x61, 0x79, 7), (0x62, 0x7F7, 11), (0x63, 0xFFA7, 16), (0x64, 0xFFA8, 16), (0x65, 0xFFA9, 16),
+    (0x66, 0xFFAA, 16), (0x67, 0xFFAB, 16), (0x68, 0xFFAC, 16), (0x69, 0xFFAD, 16), (0x6A, 0xFFAE, 16),
+    (0x71, 0x7A, 7), (0x72, 0xFF0, 12), (0x73, 0xFFAF, 16), (0x74, 0xFFB0, 16), (0x75, 0xFFB1, 16),
+    (0x76, 0xFFB2, 16), (0x77, 0xFFB3, 16), (0x78, 0xFFB4, 16), (0x79, 0xFFB5, 16), (0x7A, 0xFFB6, 16),
+    (0x81, 0xF9, 8), (0x82, 0xFFB7, 16), (0x83, 0xFFB8, 16), (0x84, 0xFFB9, 16), (0x85, 0xFFBA, 16),
+    (0x86, 0xFFBB, 16), (0x87, 0xFFBC, 16), (0x88, 0xFFBD, 16), (0x89, 0xFFBE, 16), (0x8A, 0xFFBF, 16),
+    (0x91, 0x1F7, 9), (0x92, 0xFFC0, 16), (0x93, 0xFFC1, 16), (0x94, 0xFFC2, 16), (0x95, 0xFFC3, 16),
+    (0x96, 0xFFC4, 16), (0x97, 0xFFC5, 16), (0x98, 0xFFC6, 16), (0x99, 0xFFC7, 16), (0x9A, 0xFFC8, 16),
+    (0xA1, 0x1F8, 9), (0xA2, 0xFFC9, 16), (0xA3, 0xFFCA, 16), (0xA4, 0xFFCB, 16), (0xA5, 0xFFCC, 16),
+    (0xA6, 0xFFCD, 16), (0xA7, 0xFFCE, 16), (0xA8, 0xFFCF, 16), (0xA9, 0xFFD0, 16), (0xAA, 0xFFD1, 16),
+    (0xB1, 0x1F9, 9), (0xB2, 0xFFD2, 16), (0xB3, 0xFFD3, 16), (0xB4, 0xFFD4, 16), (0xB5, 0xFFD5, 16),
+    (0xB6, 0xFFD6, 16), (0xB7, 0xFFD7, 16), (0xB8, 0xFFD8, 16), (0xB9, 0xFFD9, 16), (0xBA, 0xFFDA, 16),
+    (0xC1, 0x1FA, 9), (0xC2, 0xFFDB, 16), (0xC3, 0xFFDC, 16), (0xC4, 0xFFDD, 16), (0xC5, 0xFFDE, 16),
+    (0xC6, 0xFFDF, 16), (0xC7, 0xFFE0, 16), (0xC8, 0xFFE1, 16), (0xC9, 0xFFE2, 16), (0xCA, 0xFFE3, 16),
+    (0xD1, 0x7F9, 11), (0xD2, 0xFFE4, 16), (0xD3, 0xFFE5, 16), (0xD4, 0xFFE6, 16), (0xD5, 0xFFE7, 16),
+    (0xD6, 0xFFE8, 16), (0xD7, 0xFFE9, 16), (0xD8, 0xFFEA, 16), (0xD9, 0xFFEB, 16), (0xDA, 0xFFEC, 16),
+    (0xE1, 0x3FE0, 14), (0xE2, 0xFFED, 16), (0xE3, 0xFFEE, 16), (0xE4, 0xFFEF, 16), (0xE5, 0xFFF0, 16),
+    (0xE6, 0xFFF1, 16), (0xE7, 0xFFF2, 16), (0xE8, 0xFFF3, 16), (0xE9, 0xFFF4, 16), (0xEA, 0xFFF5, 16),
+    (0xF1, 0x7FC1, 15), (0xF2, 0xFFF6, 16), (0xF3, 0xFFF7, 16), (0xF4, 0xFFF8, 16), (0xF5, 0xFFF9, 16),
+    (0xF6, 0xFFFA, 16), (0xF7, 0xFFFB, 16), (0xF8, 0xFFFC, 16), (0xF9, 0xFFFD, 16), (0xFA, 0xFFFE, 16),
+    (0xF0, 0x1F5, 9)
+  )
+
+  // 輔助函式：將稀疏表格轉為密集陣列 (256個項目)
+  def createDenseTable(entries: Seq[(Int, Int, Int)]): Seq[UInt] = {
+    // 預設值為 0 (找不到對應)
+    // 格式: 24 bits => (Code << 8) | Length
+    val table = Array.fill(256)(0.U(24.W))
+    
+    for ((rs, code, len) <- entries) {
+      // rs 是 0x00 ~ 0xF0
+      // 確保 index 在範圍內
+      if (rs >= 0 && rs < 256) {
+        val payload = ((code << 8) | len).U(24.W)
+        table(rs) = payload
+      }
+    }
+    table.toSeq
+  }
+  
+  // 建立密集表 (供 Encoder 使用)
+  val lumDenseTable = createDenseTable(lumAcEntries)
+  val chrDenseTable = createDenseTable(chrAcEntries)
+}
+
+// ==================================================================
+// DC Encoder
+// ==================================================================
 class HuffmanDcEncoder extends Module {
   val io = IO(new Bundle {
     val in = Flipped(Valid(new Bundle {
@@ -15,605 +119,495 @@ class HuffmanDcEncoder extends Module {
     })
   })
 
-  // 計算絕對值
   val absValue = Mux(io.in.bits.value < 0.S, -io.in.bits.value, io.in.bits.value).asUInt
-
-  // 計算 category
   val category = Wire(UInt(4.W))
-  when(absValue === 0.U) {
-    category := 0.U
-  }.elsewhen(absValue <= 1.U) {
-    category := 1.U
-  }.elsewhen(absValue <= 3.U) {
-    category := 2.U
-  }.elsewhen(absValue <= 7.U) {
-    category := 3.U
-  }.elsewhen(absValue <= 15.U) {
-    category := 4.U
-  }.elsewhen(absValue <= 31.U) {
-    category := 5.U
-  }.elsewhen(absValue <= 63.U) {
-    category := 6.U
-  }.elsewhen(absValue <= 127.U) {
-    category := 7.U
-  }.elsewhen(absValue <= 255.U) {
-    category := 8.U
-  }.elsewhen(absValue <= 511.U) {
-    category := 9.U
-  }.elsewhen(absValue <= 1023.U) {
-    category := 10.U
-  }.otherwise {
-    category := 11.U
-  }
+  
+  when(absValue === 0.U) { category := 0.U }
+  .elsewhen(absValue <= 1.U) { category := 1.U }
+  .elsewhen(absValue <= 3.U) { category := 2.U }
+  .elsewhen(absValue <= 7.U) { category := 3.U }
+  .elsewhen(absValue <= 15.U) { category := 4.U }
+  .elsewhen(absValue <= 31.U) { category := 5.U }
+  .elsewhen(absValue <= 63.U) { category := 6.U }
+  .elsewhen(absValue <= 127.U) { category := 7.U }
+  .elsewhen(absValue <= 255.U) { category := 8.U }
+  .elsewhen(absValue <= 511.U) { category := 9.U }
+  .elsewhen(absValue <= 1023.U) { category := 10.U }
+  .otherwise { category := 11.U }
 
-  // DC 亮度的 Huffman 表
   val luminanceDcTable = VecInit(Seq(
-    "b00".U(16.W),         // 0: 00
-    "b010".U(16.W),        // 1: 010
-    "b011".U(16.W),        // 2: 011
-    "b100".U(16.W),        // 3: 100
-    "b101".U(16.W),        // 4: 101
-    "b110".U(16.W),        // 5: 110
-    "b1110".U(16.W),       // 6: 1110
-    "b11110".U(16.W),      // 7: 11110
-    "b111110".U(16.W),     // 8: 111110
-    "b1111110".U(16.W),    // 9: 1111110
-    "b11111110".U(16.W),   // 10: 11111110
-    "b111111110".U(16.W)   // 11: 111111110
+    "b00".U(16.W), "b010".U(16.W), "b011".U(16.W), "b100".U(16.W),
+    "b101".U(16.W), "b110".U(16.W), "b1110".U(16.W), "b11110".U(16.W),
+    "b111110".U(16.W), "b1111110".U(16.W), "b11111110".U(16.W), "b111111110".U(16.W)
   ))
 
-  // DC 色度的 Huffman 表
   val chrominanceDcTable = VecInit(Seq(
-    "b00".U(16.W),         // 0: 00
-    "b01".U(16.W),         // 1: 01
-    "b10".U(16.W),         // 2: 10
-    "b110".U(16.W),        // 3: 110
-    "b1110".U(16.W),       // 4: 1110
-    "b11110".U(16.W),      // 5: 11110
-    "b111110".U(16.W),     // 6: 111110
-    "b1111110".U(16.W),    // 7: 1111110
-    "b11111110".U(16.W),   // 8: 11111110
-    "b111111110".U(16.W),  // 9: 111111110
-    "b1111111110".U(16.W), // 10: 1111111110
-    "b11111111110".U(16.W) // 11: 11111111110
+    "b00".U(16.W), "b01".U(16.W), "b10".U(16.W), "b110".U(16.W),
+    "b1110".U(16.W), "b11110".U(16.W), "b111110".U(16.W), "b1111110".U(16.W),
+    "b11111110".U(16.W), "b111111110".U(16.W), "b1111111110".U(16.W), "b11111111110".U(16.W)
   ))
 
-  // 選擇表並獲取編碼
   val selectedTable = Mux(io.in.bits.isLuminance, luminanceDcTable, chrominanceDcTable)
-  val huffmanCode = selectedTable(category)
+  val lengthTable = VecInit(Seq(2.U, 3.U, 3.U, 3.U, 3.U, 3.U, 4.U, 5.U, 6.U, 7.U, 8.U, 9.U))
 
-  // 編碼長度表
-  val lengthTable = VecInit(Seq(
-    2.U,  // category 0
-    3.U,  // category 1
-    3.U,  // category 2
-    3.U,  // category 3
-    3.U,  // category 4
-    3.U,  // category 5
-    4.U,  // category 6
-    5.U,  // category 7
-    6.U,  // category 8
-    7.U,  // category 9
-    8.U,  // category 10
-    9.U   // category 11
-  ))
-
-  // 輸出
-  io.out.bits.bits := huffmanCode
+  io.out.bits.bits := selectedTable(category)
   io.out.bits.length := lengthTable(category)
   io.out.valid := io.in.valid
 }
 
-class HuffmanEntry extends Bundle {
-    val runSize = UInt(8.W)
-    val code = UInt(16.W)
-    val length = UInt(5.W)
-  }
-object luminanceAcTable {
-  def apply():Vec[HuffmanEntry] = {
-    VecInit(Seq(
-    (0x00.U, "b1010".U, 4.U),           // 0/0
-    (0x01.U, "b00".U, 2.U),           // 0/1
-    (0x02.U, "b01".U, 2.U),           // 0/2
-    (0x03.U, "b100".U, 3.U),           // 0/3
-    (0x04.U, "b1011".U, 4.U),           // 0/4
-    (0x05.U, "b11010".U, 5.U),           // 0/5
-    (0x06.U, "b1111000".U, 7.U),           // 0/6
-    (0x07.U, "b11111000".U, 8.U),           // 0/7
-    (0x08.U, "b1111110110".U, 10.U),           // 0/8
-    (0x09.U, "b1111111110000010".U, 16.U),           // 0/9
-    (0x0A.U, "b1111111110000011".U, 16.U),           // 0/10
-    (0x11.U, "b1100".U, 4.U),           // 0/1
-    (0x12.U, "b11011".U, 5.U),           // 0/2
-    (0x13.U, "b1111001".U, 7.U),           // 0/3
-    (0x14.U, "b111110110".U, 9.U),           // 0/4
-    (0x15.U, "b11111110110".U, 11.U),           // 0/5
-    (0x16.U, "b1111111110000100".U, 16.U),           // 0/6
-    (0x17.U, "b1111111110000101".U, 16.U),           // 0/7
-    (0x18.U, "b1111111110000110".U, 16.U),           // 0/8
-    (0x19.U, "b1111111110000111".U, 16.U),           // 0/9
-    (0x1A.U, "b1111111110001000".U, 16.U),           // 0/10
-    (0x21.U, "b11100".U, 5.U),           // 0/1
-    (0x22.U, "b11111001".U, 8.U),           // 0/2
-    (0x23.U, "b1111110111".U, 10.U),           // 0/3
-    (0x24.U, "b111111110100".U, 12.U),           // 0/4
-    (0x25.U, "b1111111110001001".U, 16.U),           // 0/5
-    (0x26.U, "b1111111110001010".U, 16.U),           // 0/6
-    (0x27.U, "b1111111110001011".U, 16.U),           // 0/7
-    (0x28.U, "b1111111110001100".U, 16.U),           // 0/8
-    (0x29.U, "b1111111110001101".U, 16.U),           // 0/9
-    (0x2A.U, "b1111111110001110".U, 16.U),           // 0/10
-    (0x31.U, "b111010".U, 6.U),           // 0/1
-    (0x32.U, "b111110111".U, 9.U),           // 0/2
-    (0x33.U, "b111111110101".U, 12.U),           // 0/3
-    (0x34.U, "b1111111110001111".U, 16.U),           // 0/4
-    (0x35.U, "b1111111110010000".U, 16.U),           // 0/5
-    (0x36.U, "b1111111110010001".U, 16.U),           // 0/6
-    (0x37.U, "b1111111110010010".U, 16.U),           // 0/7
-    (0x38.U, "b1111111110010011".U, 16.U),           // 0/8
-    (0x39.U, "b1111111110010100".U, 16.U),           // 0/9
-    (0x3A.U, "b1111111110010101".U, 16.U),           // 0/10
-    (0x41.U, "b111011".U, 6.U),           // 0/1
-    (0x42.U, "b1111111000".U, 10.U),           // 0/2
-    (0x43.U, "b1111111110010110".U, 16.U),           // 0/3
-    (0x44.U, "b1111111110010111".U, 16.U),           // 0/4
-    (0x45.U, "b1111111110011000".U, 16.U),           // 0/5
-    (0x46.U, "b1111111110011001".U, 16.U),           // 0/6
-    (0x47.U, "b1111111110011010".U, 16.U),           // 0/7
-    (0x48.U, "b1111111110011011".U, 16.U),           // 0/8
-    (0x49.U, "b1111111110011100".U, 16.U),           // 0/9
-    (0x4A.U, "b1111111110011101".U, 16.U),           // 0/10
-    (0x51.U, "b1111010".U, 7.U),           // 0/1
-    (0x52.U, "b11111110111".U, 11.U),           // 0/2
-    (0x53.U, "b1111111110011110".U, 16.U),           // 0/3
-    (0x54.U, "b1111111110011111".U, 16.U),           // 0/4
-    (0x55.U, "b1111111110100000".U, 16.U),           // 0/5
-    (0x56.U, "b1111111110100001".U, 16.U),           // 0/6
-    (0x57.U, "b1111111110100010".U, 16.U),           // 0/7
-    (0x58.U, "b1111111110100011".U, 16.U),           // 0/8
-    (0x59.U, "b1111111110100100".U, 16.U),           // 0/9
-    (0x5A.U, "b1111111110100101".U, 16.U),           // 0/10
-    (0x61.U, "b1111011".U, 7.U),           // 0/1
-    (0x62.U, "b111111110110".U, 12.U),           // 0/2
-    (0x63.U, "b1111111110100110".U, 16.U),           // 0/3
-    (0x64.U, "b1111111110100111".U, 16.U),           // 0/4
-    (0x65.U, "b1111111110101000".U, 16.U),           // 0/5
-    (0x66.U, "b1111111110101001".U, 16.U),           // 0/6
-    (0x67.U, "b1111111110101010".U, 16.U),           // 0/7
-    (0x68.U, "b1111111110101011".U, 16.U),           // 0/8
-    (0x69.U, "b1111111110101100".U, 16.U),           // 0/9
-    (0x6A.U, "b1111111110101101".U, 16.U),           // 0/10
-    (0x71.U, "b11111010".U, 8.U),           // 0/1
-    (0x72.U, "b111111110111".U, 12.U),           // 0/2
-    (0x73.U, "b1111111110101110".U, 16.U),           // 0/3
-    (0x74.U, "b1111111110101111".U, 16.U),           // 0/4
-    (0x75.U, "b1111111110110000".U, 16.U),           // 0/5
-    (0x76.U, "b1111111110110001".U, 16.U),           // 0/6
-    (0x77.U, "b1111111110110010".U, 16.U),           // 0/7
-    (0x78.U, "b1111111110110011".U, 16.U),           // 0/8
-    (0x79.U, "b1111111110110100".U, 16.U),           // 0/9
-    (0x7A.U, "b1111111110110101".U, 16.U),           // 0/10
-    (0x81.U, "b111111000".U, 9.U),           // 0/1
-    (0x82.U, "b111111111000000".U, 15.U),           // 0/2
-    (0x83.U, "b1111111110110110".U, 16.U),           // 0/3
-    (0x84.U, "b1111111110110111".U, 16.U),           // 0/4
-    (0x85.U, "b1111111110111000".U, 16.U),           // 0/5
-    (0x86.U, "b1111111110111001".U, 16.U),           // 0/6
-    (0x87.U, "b1111111110111010".U, 16.U),           // 0/7
-    (0x88.U, "b1111111110111011".U, 16.U),           // 0/8
-    (0x89.U, "b1111111110111100".U, 16.U),           // 0/9
-    (0x8A.U, "b1111111110111101".U, 16.U),           // 0/10
-    (0x91.U, "b111111001".U, 9.U),           // 0/1
-    (0x92.U, "b1111111110111110".U, 16.U),           // 0/2
-    (0x93.U, "b1111111110111111".U, 16.U),           // 0/3
-    (0x94.U, "b1111111111000000".U, 16.U),           // 0/4
-    (0x95.U, "b1111111111000001".U, 16.U),           // 0/5
-    (0x96.U, "b1111111111000010".U, 16.U),           // 0/6
-    (0x97.U, "b1111111111000011".U, 16.U),           // 0/7
-    (0x98.U, "b1111111111000100".U, 16.U),           // 0/8
-    (0x99.U, "b1111111111000101".U, 16.U),           // 0/9
-    (0x9A.U, "b1111111111000110".U, 16.U),           // 0/10
-    (0xA1.U, "b111111010".U, 9.U),           // 0/1
-    (0xA2.U, "b1111111111000111".U, 16.U),           // 0/2
-    (0xA3.U, "b1111111111001000".U, 16.U),           // 0/3
-    (0xA4.U, "b1111111111001001".U, 16.U),           // 0/4
-    (0xA5.U, "b1111111111001010".U, 16.U),           // 0/5
-    (0xA6.U, "b1111111111001011".U, 16.U),           // 0/6
-    (0xA7.U, "b1111111111001100".U, 16.U),           // 0/7
-    (0xA8.U, "b1111111111001101".U, 16.U),           // 0/8
-    (0xA9.U, "b1111111111001110".U, 16.U),           // 0/9
-    (0xAA.U, "b1111111111001111".U, 16.U),           // 0/10
-    (0xB1.U, "b1111111001".U, 10.U),           // 0/1
-    (0xB2.U, "b1111111111010000".U, 16.U),           // 0/2
-    (0xB3.U, "b1111111111010001".U, 16.U),           // 0/3
-    (0xB4.U, "b1111111111010010".U, 16.U),           // 0/4
-    (0xB5.U, "b1111111111010011".U, 16.U),           // 0/5
-    (0xB6.U, "b1111111111010100".U, 16.U),           // 0/6
-    (0xB7.U, "b1111111111010101".U, 16.U),           // 0/7
-    (0xB8.U, "b1111111111010110".U, 16.U),           // 0/8
-    (0xB9.U, "b1111111111010111".U, 16.U),           // 0/9
-    (0xBA.U, "b1111111111011000".U, 16.U),           // 0/10
-    (0xC1.U, "b1111111010".U, 10.U),           // 0/1
-    (0xC2.U, "b1111111111011001".U, 16.U),           // 0/2
-    (0xC3.U, "b1111111111011010".U, 16.U),           // 0/3
-    (0xC4.U, "b1111111111011011".U, 16.U),           // 0/4
-    (0xC5.U, "b1111111111011100".U, 16.U),           // 0/5
-    (0xC6.U, "b1111111111011101".U, 16.U),           // 0/6
-    (0xC7.U, "b1111111111011110".U, 16.U),           // 0/7
-    (0xC8.U, "b1111111111011111".U, 16.U),           // 0/8
-    (0xC9.U, "b1111111111100000".U, 16.U),           // 0/9
-    (0xCA.U, "b1111111111100001".U, 16.U),           // 0/10
-    (0xD1.U, "b11111111000".U, 11.U),           // 0/1
-    (0xD2.U, "b1111111111100010".U, 16.U),           // 0/2
-    (0xD3.U, "b1111111111100011".U, 16.U),           // 0/3
-    (0xD4.U, "b1111111111100100".U, 16.U),           // 0/4
-    (0xD5.U, "b1111111111100101".U, 16.U),           // 0/5
-    (0xD6.U, "b1111111111100110".U, 16.U),           // 0/6
-    (0xD7.U, "b1111111111100111".U, 16.U),           // 0/7
-    (0xD8.U, "b1111111111101000".U, 16.U),           // 0/8
-    (0xD9.U, "b1111111111101001".U, 16.U),           // 0/9
-    (0xDA.U, "b1111111111101010".U, 16.U),           // 0/10
-    (0xE1.U, "b1111111111101011".U, 16.U),           // 0/1
-    (0xE2.U, "b1111111111101100".U, 16.U),           // 0/2
-    (0xE3.U, "b1111111111101101".U, 16.U),           // 0/3
-    (0xE4.U, "b1111111111101110".U, 16.U),           // 0/4
-    (0xE5.U, "b1111111111101111".U, 16.U),           // 0/5
-    (0xE6.U, "b1111111111110000".U, 16.U),           // 0/6
-    (0xE7.U, "b1111111111110001".U, 16.U),           // 0/7
-    (0xE8.U, "b1111111111110010".U, 16.U),           // 0/8
-    (0xE9.U, "b1111111111110011".U, 16.U),           // 0/9
-    (0xEA.U, "b1111111111110100".U, 16.U),           // 0/10
-    (0xF1.U, "b1111111111110101".U, 16.U),           // 0/1
-    (0xF2.U, "b1111111111110110".U, 16.U),           // 0/2
-    (0xF3.U, "b1111111111110111".U, 16.U),           // 0/3
-    (0xF4.U, "b1111111111111000".U, 16.U),           // 0/4
-    (0xF5.U, "b1111111111111001".U, 16.U),           // 0/5
-    (0xF6.U, "b1111111111111010".U, 16.U),           // 0/6
-    (0xF7.U, "b1111111111111011".U, 16.U),           // 0/7
-    (0xF8.U, "b1111111111111100".U, 16.U),           // 0/8
-    (0xF9.U, "b1111111111111101".U, 16.U),           // 0/9
-    (0xFA.U, "b1111111111111110".U, 16.U),           // 0/10
-    
-    (0xF0.U, "b11111111001".U, 11.U)  // ZRL (15/0)
-  ).map { case (runSize, code, length) =>
-      val entry = Wire(new HuffmanEntry)
-      entry.runSize := runSize
-      entry.code := code
-      entry.length := length
-      entry
-    })
-  }
-}
-object chrominanceAcTable {
-  def apply(): Vec[HuffmanEntry] = {
-    VecInit(Seq(
-    (0x00.U, "b00".U, 2.U),           // EOB
-    (0x01.U, "b01".U, 2.U),           // 0/1
-    (0x02.U, "b100".U, 3.U),           // 0/2
-    (0x03.U, "b1010".U, 4.U),           // 0/1
-    (0x04.U, "b11000".U, 5.U),           // 0/2
-    (0x05.U, "b11001".U, 5.U),           // 0/1
-    (0x06.U, "b111000".U, 6.U),           // 0/2
-    (0x07.U, "b1111000".U, 7.U),           // 0/1
-    (0x08.U, "b111110100".U, 9.U),           // 0/2
-    (0x09.U, "b1111110110".U, 10.U),           // 0/1
-    (0x0A.U, "b111111110100".U, 12.U),           // 0/2
-    (0x11.U, "b1011".U, 4.U),           // 0/1
-    (0x12.U, "b111001".U, 6.U),           // 0/2
-    (0x13.U, "b11110110".U, 8.U),           // 0/1
-    (0x14.U, "b111110101".U, 9.U),           // 0/2
-    (0x15.U, "b11111110110".U, 11.U),           // 0/1
-    (0x16.U, "b111111110101".U, 12.U),           // 0/2
-    (0x17.U, "b1111111110001000".U, 16.U),           // 0/1
-    (0x18.U, "b1111111110001001".U, 16.U),           // 0/2
-    (0x19.U, "b1111111110001010".U, 16.U),           // 0/1
-    (0x1A.U, "b1111111110001011".U, 16.U),           // 0/2
-    (0x21.U, "b11010".U, 5.U),           // 0/1
-    (0x22.U, "b11110111".U, 8.U),           // 0/2
-    (0x23.U, "b1111110111".U, 10.U),           // 0/1
-    (0x24.U, "b111111110110".U, 12.U),           // 0/2
-    (0x25.U, "b111111111000010".U, 15.U),           // 0/1
-    (0x26.U, "b1111111110001100".U, 16.U),           // 0/2
-    (0x27.U, "b1111111110001101".U, 16.U),           // 0/1
-    (0x28.U, "b1111111110001110".U, 16.U),           // 0/2
-    (0x29.U, "b1111111110001111".U, 16.U),           // 0/1
-    (0x2A.U, "b1111111110010000".U, 16.U),           // 0/2
-    (0x31.U, "b11011".U, 5.U),           // 0/1
-    (0x32.U, "b11111000".U, 8.U),           // 0/2
-    (0x33.U, "b1111111000".U, 10.U),           // 0/1
-    (0x34.U, "b111111110111".U, 12.U),           // 0/2
-    (0x35.U, "b1111111110010001".U, 16.U),           // 0/1
-    (0x36.U, "b1111111110010010".U, 16.U),           // 0/2
-    (0x37.U, "b1111111110010011".U, 16.U),           // 0/1
-    (0x38.U, "b1111111110010100".U, 16.U),           // 0/2
-    (0x39.U, "b1111111110010101".U, 16.U),           // 0/1
-    (0x3A.U, "b1111111110010110".U, 16.U),           // 0/2
-    (0x41.U, "b111010".U, 6.U),           // 0/1
-    (0x42.U, "b111110110".U, 9.U),           // 0/2
-    (0x43.U, "b1111111110010111".U, 16.U),           // 0/1
-    (0x44.U, "b1111111110011000".U, 16.U),           // 0/2
-    (0x45.U, "b1111111110011001".U, 16.U),           // 0/1
-    (0x46.U, "b1111111110011010".U, 16.U),           // 0/2
-    (0x47.U, "b1111111110011011".U, 16.U),           // 0/1
-    (0x48.U, "b1111111110011100".U, 16.U),           // 0/2
-    (0x49.U, "b1111111110011101".U, 16.U),           // 0/1
-    (0x4A.U, "b1111111110011110".U, 16.U),           // 0/2
-    (0x51.U, "b111011".U, 6.U),           // 0/1
-    (0x52.U, "b1111111001".U, 10.U),           // 0/2
-    (0x53.U, "b1111111110011111".U, 16.U),           // 0/1
-    (0x54.U, "b1111111110100000".U, 16.U),           // 0/2
-    (0x55.U, "b1111111110100001".U, 16.U),           // 0/1
-    (0x56.U, "b1111111110100010".U, 16.U),           // 0/2
-    (0x57.U, "b1111111110100011".U, 16.U),           // 0/1
-    (0x58.U, "b1111111110100100".U, 16.U),           // 0/2
-    (0x59.U, "b1111111110100101".U, 16.U),           // 0/1
-    (0x5A.U, "b1111111110100110".U, 16.U),           // 0/2
-    (0x61.U, "b1111001".U, 7.U),           // 0/1
-    (0x62.U, "b11111110111".U, 11.U),           // 0/2
-    (0x63.U, "b1111111110100111".U, 16.U),           // 0/1
-    (0x64.U, "b1111111110101000".U, 16.U),           // 0/2
-    (0x65.U, "b1111111110101001".U, 16.U),           // 0/1
-    (0x66.U, "b1111111110101010".U, 16.U),           // 0/2
-    (0x67.U, "b1111111110101011".U, 16.U),           // 0/1
-    (0x68.U, "b1111111110101100".U, 16.U),           // 0/2
-    (0x69.U, "b1111111110101101".U, 16.U),           // 0/1
-    (0x6A.U, "b1111111110101110".U, 16.U),           // 0/2
-    (0x71.U, "b1111010".U, 7.U),           // 0/1
-    (0x72.U, "b111111110000".U, 12.U),           // 0/2
-    (0x73.U, "b1111111110101111".U, 16.U),           // 0/1
-    (0x74.U, "b1111111110110000".U, 16.U),           // 0/2
-    (0x75.U, "b1111111110110001".U, 16.U),           // 0/1
-    (0x76.U, "b1111111110110010".U, 16.U),           // 0/2
-    (0x77.U, "b1111111110110011".U, 16.U),           // 0/1
-    (0x78.U, "b1111111110110100".U, 16.U),           // 0/2
-    (0x79.U, "b1111111110110101".U, 16.U),           // 0/1
-    (0x7A.U, "b1111111110110110".U, 16.U),           // 0/2
-    (0x81.U, "b11111001".U, 8.U),           // 0/1
-    (0x82.U, "b1111111110110111".U, 16.U),           // 0/2
-    (0x83.U, "b1111111110111000".U, 16.U),           // 0/1
-    (0x84.U, "b1111111110111001".U, 16.U),           // 0/2
-    (0x85.U, "b1111111110111010".U, 16.U),           // 0/1
-    (0x86.U, "b1111111110111011".U, 16.U),           // 0/2
-    (0x87.U, "b1111111110111100".U, 16.U),           // 0/1
-    (0x88.U, "b1111111110111101".U, 16.U),           // 0/2
-    (0x89.U, "b1111111110111110".U, 16.U),           // 0/1
-    (0x8A.U, "b1111111110111111".U, 16.U),           // 0/2
-    (0x91.U, "b111110111".U, 9.U),           // 0/1
-    (0x92.U, "b1111111111000000".U, 16.U),           // 0/2
-    (0x93.U, "b1111111111000001".U, 16.U),           // 0/1
-    (0x94.U, "b1111111111000010".U, 16.U),           // 0/2
-    (0x95.U, "b1111111111000011".U, 16.U),           // 0/1
-    (0x96.U, "b1111111111000100".U, 16.U),           // 0/2
-    (0x97.U, "b1111111111000101".U, 16.U),           // 0/1
-    (0x98.U, "b1111111111000110".U, 16.U),           // 0/2
-    (0x99.U, "b1111111111000111".U, 16.U),           // 0/1
-    (0x9A.U, "b1111111111001000".U, 16.U),           // 0/2
-    (0xA1.U, "b111111000".U, 9.U),           // 0/1
-    (0xA2.U, "b1111111111001001".U, 16.U),           // 0/2
-    (0xA3.U, "b1111111111001010".U, 16.U),           // 0/1
-    (0xA4.U, "b1111111111001011".U, 16.U),           // 0/2
-    (0xA5.U, "b1111111111001100".U, 16.U),           // 0/1
-    (0xA6.U, "b1111111111001101".U, 16.U),           // 0/2
-    (0xA7.U, "b1111111111001110".U, 16.U),           // 0/1
-    (0xA8.U, "b1111111111001111".U, 16.U),           // 0/2
-    (0xA9.U, "b1111111111010000".U, 16.U),           // 0/1
-    (0xAA.U, "b1111111111010001".U, 16.U),           // 0/2
-    (0xB1.U, "b111111001".U, 9.U),           // 0/1
-    (0xB2.U, "b1111111111010010".U, 16.U),           // 0/2
-    (0xB3.U, "b1111111111010011".U, 16.U),           // 0/1
-    (0xB4.U, "b1111111111010100".U, 16.U),           // 0/2
-    (0xB5.U, "b1111111111010101".U, 16.U),           // 0/1
-    (0xB6.U, "b1111111111010110".U, 16.U),           // 0/2
-    (0xB7.U, "b1111111111010111".U, 16.U),           // 0/1
-    (0xB8.U, "b1111111111011000".U, 16.U),           // 0/2
-    (0xB9.U, "b1111111111011001".U, 16.U),           // 0/1
-    (0xBA.U, "b1111111111011010".U, 16.U),           // 0/2
-    (0xC1.U, "b111111010".U, 9.U),           // 0/1
-    (0xC2.U, "b1111111111011011".U, 16.U),           // 0/2
-    (0xC3.U, "b1111111111011100".U, 16.U),           // 0/1
-    (0xC4.U, "b1111111111011101".U, 16.U),           // 0/2
-    (0xC5.U, "b1111111111011110".U, 16.U),           // 0/1
-    (0xC6.U, "b1111111111011111".U, 16.U),           // 0/2
-    (0xC7.U, "b1111111111100000".U, 16.U),           // 0/1
-    (0xC8.U, "b1111111111100001".U, 16.U),           // 0/2
-    (0xC9.U, "b1111111111100010".U, 16.U),           // 0/1
-    (0xCA.U, "b1111111111100011".U, 16.U),           // 0/2    
-    (0xD1.U, "b11111111001".U, 11.U),           // 0/1
-    (0xD2.U, "b1111111111100100".U, 16.U),           // 0/2
-    (0xD3.U, "b1111111111100101".U, 16.U),           // 0/1
-    (0xD4.U, "b1111111111100110".U, 16.U),           // 0/2
-    (0xD5.U, "b1111111111100111".U, 16.U),           // 0/1
-    (0xD6.U, "b1111111111101000".U, 16.U),           // 0/2
-    (0xD7.U, "b1111111111101001".U, 16.U),           // 0/1
-    (0xD8.U, "b1111111111101010".U, 16.U),           // 0/2
-    (0xD9.U, "b1111111111101011".U, 16.U),           // 0/1
-    (0xDA.U, "b1111111111101100".U, 16.U),           // 0/2
-    (0xE1.U, "b11111111100000".U, 14.U),           // 0/1
-    (0xE2.U, "b1111111111101101".U, 16.U),           // 0/2
-    (0xE3.U, "b1111111111101110".U, 16.U),           // 0/1
-    (0xE4.U, "b1111111111101111".U, 16.U),           // 0/2
-    (0xE5.U, "b1111111111110000".U, 16.U),           // 0/1
-    (0xE6.U, "b1111111111110001".U, 16.U),           // 0/2
-    (0xE7.U, "b1111111111110010".U, 16.U),           // 0/1
-    (0xE8.U, "b1111111111110011".U, 16.U),           // 0/2
-    (0xE9.U, "b1111111111110100".U, 16.U),           // 0/1
-    (0xEA.U, "b1111111111110101".U, 16.U),           // 0/2
-    (0xF1.U, "b111111111000011".U, 15.U),           // 0/1
-    (0xF2.U, "b1111111111110110".U, 16.U),           // 0/2
-    (0xF3.U, "b1111111111110111".U, 16.U),           // 0/1
-    (0xF4.U, "b1111111111111000".U, 16.U),           // 0/2
-    (0xF5.U, "b1111111111111001".U, 16.U),           // 0/1
-    (0xF6.U, "b1111111111111010".U, 16.U),           // 0/2
-    (0xF7.U, "b1111111111111011".U, 16.U),           // 0/1
-    (0xF8.U, "b1111111111111100".U, 16.U),           // 0/2
-    (0xF9.U, "b1111111111111101".U, 16.U),           // 0/1
-    (0xFA.U, "b1111111111111110".U, 16.U),           // 0/2
-    
-    (0xF0.U, "b1111111010".U, 10.U)   // ZRL (15/0)
-  ).map { case (runSize, code, length) =>
-      val entry = Wire(new HuffmanEntry)
-      entry.runSize := runSize
-      entry.code := code
-      entry.length := length
-      entry
-    })
-  }
-}
+// ==================================================================
+// AC Encoder (ROM-based Optimization)
+// ==================================================================
 class HuffmanAcEncoder extends Module {
   val io = IO(new Bundle {
-    val run = Input(UInt(4.W))        // AC Run 值
-    val size = Input(UInt(4.W))       // AC Size 值
-    val amplitude = Input(SInt(12.W)) // 幅值
-    val isLuminance = Input(Bool())   // 是否為 Luminance
+    val run = Input(UInt(4.W))        
+    val size = Input(UInt(4.W))       
+    val amplitude = Input(SInt(12.W)) 
+    val isLuminance = Input(Bool())   
     val out = Output(new Bundle {
-      val bits = UInt(16.W) // 最終編碼位元流
-      val length = UInt(8.W) // 編碼總長度
+      val bits = UInt(16.W) 
+      val length = UInt(8.W) 
     })
   })
   
-  val runSize = Cat(io.run, io.size)
-  // val luminanceTable = VecInit(luminanceAcTable)
-  // val chrominanceTable = VecInit(chrominanceAcTable)
+  // 將 Run (4 bits) 和 Size (4 bits) 組合成 8-bit 地址
+  val runSizeIndex = Cat(io.run, io.size) // 8 bits
+
+  // 使用 VecInit (ROM) 來實作查表，完全取代 MuxLookup
+  // 這樣編譯器只需要產生一個記憶體讀取邏輯，而不是 160 層的 Mux
+  val lumiRom = VecInit(HuffmanTables.lumDenseTable)
+  val chromRom = VecInit(HuffmanTables.chrDenseTable)
+
+  // 根據 runSize 直接讀取 ROM
+  val lumiResult = lumiRom(runSizeIndex)
+  val chromResult = chromRom(runSizeIndex)
+  
+  // 根據 Luminance/Chrominance 選擇
+  val finalResult = Mux(io.isLuminance, lumiResult, chromResult)
+
+  // 解開結果 (24 bits = 16 bits Code | 8 bits Length)
+  io.out.bits := finalResult(23, 8)
+  io.out.length := finalResult(7, 0)
+}
+
+// ==================================================================
+// Stream Encoder
+// ==================================================================
+object State extends ChiselEnum {
+    val idle, encodeDC, encodeAC, flush, finish = Value
+}
+  
+class HuffmanStreamEncoder(p: JPEGParams) extends Module {
+  val io = IO(new Bundle {
+    val valid = Input(Bool()) 
+    val isLuminance = Input(Bool())
+    val dcDiff = Input(SInt(16.W)) 
+    val acRLE = Input(Vec(p.maxOutRLE, SInt(16.W))) 
+    val out = Valid(UInt(16.W)) 
+    val done = Output(Bool())   
+  })
+
+  val dcEncoder = Module(new HuffmanDcEncoder)
+  val acEncoder = Module(new HuffmanAcEncoder)
+
+  val state = RegInit(State.idle) 
+  val r_dcDiff = Reg(SInt(16.W))
+  val r_acRLE = Reg(Vec(p.maxOutRLE, SInt(16.W)))
+  val r_isLuma = Reg(Bool())
+  val idx = Reg(UInt((log2Ceil(p.maxOutRLE) + 1).W))
+  
+  val bitBuffer = RegInit(0.U(48.W))
+  val bitCount = RegInit(0.U(7.W))
+
+  def calcVLI(value: SInt): (UInt, UInt, UInt) = {
+    val absVal = value.abs.asUInt
+    val vliBits = Wire(UInt(16.W))
+    val size = Wire(UInt(4.W))
+    when(absVal === 0.U) { size := 0.U }
+    .elsewhen(absVal < 2.U) { size := 1.U }
+    .elsewhen(absVal < 4.U) { size := 2.U }
+    .elsewhen(absVal < 8.U) { size := 3.U }
+    .elsewhen(absVal < 16.U) { size := 4.U }
+    .elsewhen(absVal < 32.U) { size := 5.U }
+    .elsewhen(absVal < 64.U) { size := 6.U }
+    .elsewhen(absVal < 128.U) { size := 7.U }
+    .elsewhen(absVal < 256.U) { size := 8.U }
+    .elsewhen(absVal < 512.U) { size := 9.U }
+    .elsewhen(absVal < 1024.U) { size := 10.U }
+    .otherwise { size := 11.U }
+
+    when(value >= 0.S) { vliBits := absVal } 
+    .otherwise { vliBits := (value - 1.S).asUInt }
+    val mask = (1.U << size) - 1.U
+    (size, vliBits & mask, size)
+  }
+
+  dcEncoder.io.in.valid := false.B
+  dcEncoder.io.in.bits.value := 0.S
+  dcEncoder.io.in.bits.isLuminance := r_isLuma
+  acEncoder.io.run := 0.U
+  acEncoder.io.size := 0.U
+  acEncoder.io.amplitude := 0.S 
+  acEncoder.io.isLuminance := r_isLuma
+
+  io.out.valid := false.B
   io.out.bits := 0.U
-  io.out.length := 0.U
-  when(io.isLuminance) {
-    // 使用亮度表格
-    for (entry <- luminanceAcTable()) {
-      when(entry.runSize === runSize) {
-        io.out.bits := entry.code
-        io.out.length := entry.length
+  io.done := (state === State.finish)
+
+  val needPop = bitCount >= 16.U
+  when(needPop) {
+    io.out.valid := true.B
+    io.out.bits := (bitBuffer >> (bitCount - 16.U))(15, 0)
+  }
+
+  val effectiveCount = Mux(needPop, bitCount - 16.U, bitCount)
+  val bufferMask = (1.U << effectiveCount) - 1.U
+  val effectiveBuffer = bitBuffer & bufferMask
+
+  when(needPop) {
+     bitBuffer := effectiveBuffer
+     bitCount := effectiveCount
+  }
+
+  switch(state) {
+    is(State.idle) {
+      when(io.valid) {
+        r_dcDiff := io.dcDiff
+        r_acRLE := io.acRLE
+        r_isLuma := io.isLuminance
+        state := State.encodeDC
       }
     }
-  }.otherwise {
-    // 使用色度表格
-    for (entry <- chrominanceAcTable()) {
-      when(entry.runSize === runSize) {
-        io.out.bits := entry.code
-        io.out.length := entry.length
+    is(State.encodeDC) {
+      dcEncoder.io.in.valid := true.B
+      dcEncoder.io.in.bits.value := r_dcDiff
+      val (size, vliVal, vliLen) = calcVLI(r_dcDiff)
+      val huffCode = dcEncoder.io.out.bits.bits
+      val huffLen = dcEncoder.io.out.bits.length
+      val totalLen = huffLen + vliLen
+      bitBuffer := (effectiveBuffer << totalLen) | (huffCode << vliLen) | vliVal 
+      bitCount := effectiveCount + totalLen
+      idx := 0.U 
+      state := State.encodeAC
+    }
+    is(State.encodeAC) {
+      when(idx >= (p.maxOutRLE.U - 1.U)) {
+        state := State.flush 
+      } .otherwise {
+        val run = r_acRLE(idx)
+        val value = r_acRLE(idx + 1.U)
+        when(run === 0.S && value === 0.S) {
+           acEncoder.io.run := 0.U
+           acEncoder.io.size := 0.U
+           val huffCode = acEncoder.io.out.bits
+           val huffLen = acEncoder.io.out.length
+           bitBuffer := (effectiveBuffer << huffLen) | huffCode
+           bitCount := effectiveCount + huffLen
+           state := State.flush
+        } .otherwise {
+           val (size, vliVal, vliLen) = calcVLI(value)
+           acEncoder.io.run := run.asUInt
+           acEncoder.io.size := size
+           val huffCode = acEncoder.io.out.bits
+           val huffLen = acEncoder.io.out.length
+           val totalLen = huffLen + vliLen
+           bitBuffer := (effectiveBuffer << totalLen) | (huffCode << vliLen) | vliVal
+           bitCount := effectiveCount + totalLen
+           idx := idx + 2.U 
+        }
       }
+    }
+    is(State.flush) {
+      when(bitCount > 0.U) {
+        io.out.valid := true.B
+        io.out.bits := bitBuffer 
+        bitCount := 0.U
+      } .otherwise {
+        state := State.finish
+      }
+    }
+    is(State.finish) {
+       state := State.idle
     }
   }
 }
 
-class HuffmanDcDecoder extends Module{
+// ==================================================================
+// DC Decoder (Restored)
+// ==================================================================
+class HuffmanDcDecoder extends Module {
   val io = IO(new Bundle {
     val in = new Bundle {
-      val bits = Input(UInt(16.W))      // 輸入的編碼位元
-      val length = Input(UInt(8.W))     // 編碼長度
-      val isLuminance = Input(Bool())   // 是否為亮度資料
+      val bits = Input(UInt(16.W))
+      val length = Input(UInt(8.W))
+      val isLuminance = Input(Bool())
     }
     val out = new Bundle {
-      val value = Output(SInt(12.W))     // 解碼後的 DC 值
+      val category = Output(UInt(4.W))
+      val success = Output(Bool())
     }
   })
+  
   val luminanceDcTable = VecInit(Seq(
-    "b00".U(16.W),         // 0: 00
-    "b010".U(16.W),        // 1: 010
-    "b011".U(16.W),        // 2: 011
-    "b100".U(16.W),        // 3: 100
-    "b101".U(16.W),        // 4: 101
-    "b110".U(16.W),        // 5: 110
-    "b1110".U(16.W),       // 6: 1110
-    "b11110".U(16.W),      // 7: 11110
-    "b111110".U(16.W),     // 8: 111110
-    "b1111110".U(16.W),    // 9: 1111110
-    "b11111110".U(16.W),   // 10: 11111110
-    "b111111110".U(16.W)   // 11: 111111110
+    "b00".U(16.W), "b010".U(16.W), "b011".U(16.W), "b100".U(16.W),
+    "b101".U(16.W), "b110".U(16.W), "b1110".U(16.W), "b11110".U(16.W),
+    "b111110".U(16.W), "b1111110".U(16.W), "b11111110".U(16.W), "b111111110".U(16.W)
   ))
 
-  // DC 色度的 Huffman 表
   val chrominanceDcTable = VecInit(Seq(
-    "b00".U(16.W),         // 0: 00
-    "b01".U(16.W),         // 1: 01
-    "b10".U(16.W),         // 2: 10
-    "b110".U(16.W),        // 3: 110
-    "b1110".U(16.W),       // 4: 1110
-    "b11110".U(16.W),      // 5: 11110
-    "b111110".U(16.W),     // 6: 111110
-    "b1111110".U(16.W),    // 7: 1111110
-    "b11111110".U(16.W),   // 8: 11111110
-    "b111111110".U(16.W),  // 9: 111111110
-    "b1111111110".U(16.W), // 10: 1111111110
-    "b11111111110".U(16.W) // 11: 11111111110
+    "b00".U(16.W), "b01".U(16.W), "b10".U(16.W), "b110".U(16.W),
+    "b1110".U(16.W), "b11110".U(16.W), "b111110".U(16.W), "b1111110".U(16.W),
+    "b11111110".U(16.W), "b111111110".U(16.W), "b1111111110".U(16.W), "b11111111110".U(16.W)
   ))
+
+  val lumiLengthTable = VecInit(Seq(
+    2.U, 3.U, 3.U, 3.U, 3.U, 3.U, 4.U, 5.U, 6.U, 7.U, 8.U, 9.U
+  ))
+
+  val chromaLengthTable = VecInit(Seq(
+    2.U, 2.U, 2.U, 3.U, 4.U, 5.U, 6.U, 7.U, 8.U, 9.U, 10.U, 11.U
+  ))
+
   val selectedTable = Mux(io.in.isLuminance, luminanceDcTable, chrominanceDcTable)
+  val selectedLenTable = Mux(io.in.isLuminance, lumiLengthTable, chromaLengthTable)
 
-  // 找出 category (size)
-  val category = Wire(UInt(4.W))
-  category := 0.U
+  io.out.category := 0.U
+  io.out.success := false.B
+
   for (i <- 0 until 12) {
-    when(io.in.bits === selectedTable(i)) {
-      category := i.U
+    when(io.in.bits === selectedTable(i) && io.in.length === selectedLenTable(i)) {
+       io.out.category := i.U
+       io.out.success := true.B
     }
   }
-
-  // 解碼真實值
-  // 根據 category 從 amplitude 中讀取正確的位數
-  val amplitude = Wire(SInt(12.W))
-  when(category === 0.U) {
-    amplitude := 0.S
-  }.otherwise {
-    // 從輸入位元中取出額外的位元表示實際值
-    val mask = (1.U << category) - 1.U
-    val absValue = io.in.bits & mask
-    // 如果最高位是 1，則是正數；否則是負數
-    when(io.in.bits(category.asUInt - 1.U)) {
-      amplitude := absValue.asSInt
-    }.otherwise {
-      amplitude := ((-absValue).asSInt - 1.S)
-    }
-  }
-
-  io.out.value := amplitude
 }
 
+// ==================================================================
+// AC Decoder (Restored & Optimized)
+// ==================================================================
 class HuffmanAcDecoder extends Module{
   val io = IO(new Bundle {
     val in = new Bundle {
-      val bits = Input(UInt(16.W))      // 輸入的編碼位元
-      val length = Input(UInt(8.W))     // 編碼長度
-      val isLuminance = Input(Bool())   // 是否為亮度資料
+      val bits = Input(UInt(16.W))
+      val length = Input(UInt(8.W))
+      val isLuminance = Input(Bool())
     }
     val out = new Bundle {
-      val run = Output(UInt(4.W))        // 解碼後的 run 值
-      val size = Output(UInt(4.W))       // 解碼後的 size 值
-      val amplitude = Output(SInt(12.W))  // 解碼後的幅值
+      val run = Output(UInt(4.W))
+      val size = Output(UInt(4.W))
+      val success = Output(Bool())
     }
   })
 
-  // 選擇使用哪個表格（從 object 中獲取）
-  val luminanceTable = luminanceAcTable()
-  val chrominanceTable = chrominanceAcTable()
-  val selectedTable = Mux(io.in.isLuminance, luminanceTable, chrominanceTable)
-
-  // 找到匹配的表項
-  val matchEntry = Wire(new HuffmanEntry)
-  matchEntry := selectedTable(0) // 默認值
+  // 1. Create Decoder Mappings (Inverse of Encoder)
+  // Input Key: Cat(Bits, Length)
+  // Output Value: Cat(RunSize, Success=1)
+  val lumiDecMapping = HuffmanTables.lumAcEntries.map { case (rs, code, len) =>
+    ((code << 8) | len).U -> ((rs << 1) | 1).U(9.W)
+  }
   
-  for (i <- 0 until selectedTable.length) {
-    when(io.in.bits === selectedTable(i).code && 
-         io.in.length === selectedTable(i).length) {
-      matchEntry := selectedTable(i)
+  val chromDecMapping = HuffmanTables.chrAcEntries.map { case (rs, code, len) =>
+    ((code << 8) | len).U -> ((rs << 1) | 1).U(9.W)
+  }
+
+  // 2. Lookup using MuxLookup (Updated Syntax)
+  val key = ((io.in.bits << 8) | io.in.length).asUInt
+  val lumiRes = MuxLookup(key, 0.U(9.W))(lumiDecMapping)
+  val chromRes = MuxLookup(key, 0.U(9.W))(chromDecMapping)
+  
+  val res = Mux(io.in.isLuminance, lumiRes, chromRes)
+
+  // 3. Unpack
+  io.out.success := res(0)
+  val runSize = res(8, 1)
+  io.out.run := runSize(7, 4)
+  io.out.size := runSize(3, 0)
+}
+
+// ==================================================================
+// Stream Decoder (Restored)
+// ==================================================================
+object StreamState extends ChiselEnum {
+  val idle, searchDC, readDC, searchAC, readAC = Value
+}
+
+class HuffmanStreamDecoder(p: JPEGParams) extends Module {
+  val io = IO(new Bundle {
+    val in = Flipped(Valid(Bool()))
+    val isLuminance = Input(Bool()) 
+    
+    val outDC = Valid(SInt(12.W))
+    val outAC = Valid(new Bundle {
+      val run = UInt(4.W)
+      val value = SInt(12.W)
+    })
+    val endOfBlock = Output(Bool())
+  })
+
+  val dcDecoder = Module(new HuffmanDcDecoder)
+  val acDecoder = Module(new HuffmanAcDecoder)
+
+  val buffer = RegInit(0.U(32.W)) 
+  val count = RegInit(0.U(6.W))  
+  
+  val nextBuffer = Wire(UInt(32.W))
+  val nextCount = Wire(UInt(6.W))
+  
+  nextBuffer := buffer
+  nextCount := count
+
+  val state = RegInit(StreamState.idle) 
+  val acCounter = RegInit(0.U(6.W)) 
+  val searchLen = RegInit(1.U(5.W)) 
+  
+  val tempCategory = Reg(UInt(4.W)) 
+  val tempRun = Reg(UInt(4.W))
+
+  io.outDC.valid := false.B
+  io.outDC.bits := 0.S
+  io.outAC.valid := false.B
+  io.outAC.bits.run := 0.U
+  io.outAC.bits.value := 0.S
+  io.endOfBlock := false.B
+
+  val currentCode = Wire(UInt(16.W))
+  currentCode := 0.U
+  when(count >= searchLen) {
+      currentCode := buffer >> (count - searchLen)
+  }
+
+  dcDecoder.io.in.bits := currentCode
+  dcDecoder.io.in.length := searchLen
+  dcDecoder.io.in.isLuminance := io.isLuminance
+
+  acDecoder.io.in.bits := currentCode
+  acDecoder.io.in.length := searchLen
+  acDecoder.io.in.isLuminance := io.isLuminance
+
+  switch(state) {
+    is(StreamState.idle) {
+      when(io.in.valid) {
+        state := StreamState.searchDC
+        searchLen := 1.U
+      }
+    }
+
+    is(StreamState.searchDC) {
+      when(count >= searchLen) { 
+        when(dcDecoder.io.out.success) {
+           val cat = dcDecoder.io.out.category
+           nextCount := count - searchLen 
+           nextBuffer := buffer & ((1.U << (count - searchLen)) - 1.U) 
+           tempCategory := cat
+           
+           when (cat === 0.U) {
+             io.outDC.valid := true.B
+             io.outDC.bits := 0.S
+             state := StreamState.searchAC 
+             acCounter := 0.U
+             searchLen := 1.U
+           } .otherwise {
+             state := StreamState.readDC
+           }
+        } .otherwise {
+           when(searchLen < 16.U) {
+             searchLen := searchLen + 1.U
+           }
+        }
+      }
+    }
+ 
+    is(StreamState.readDC) {
+      when(count >= tempCategory) {
+        val vliBits = buffer >> (count - tempCategory) 
+        val shiftAmt = tempCategory - 1.U 
+        val msb = (vliBits >> shiftAmt)(0) 
+        
+        val diffVal = Wire(SInt(12.W))
+        when(msb) { 
+          diffVal := vliBits.asSInt
+        } .otherwise { 
+           val mask = (1.U << tempCategory) - 1.U
+           diffVal := (vliBits - mask).asSInt
+        }
+
+        io.outDC.valid := true.B
+        io.outDC.bits := diffVal
+
+        nextCount := count - tempCategory
+        nextBuffer := buffer & ((1.U << (count - tempCategory)) - 1.U)
+
+        state := StreamState.searchAC
+        acCounter := 0.U
+        searchLen := 1.U
+      }
+    }
+
+    is(StreamState.searchAC) {
+       when(count >= searchLen) {
+         when(acDecoder.io.out.success) {
+            val run = acDecoder.io.out.run
+            val size = acDecoder.io.out.size
+
+            nextCount := count - searchLen
+            nextBuffer := buffer & ((1.U << (count - searchLen)) - 1.U)
+
+            when (run === 0.U && size === 0.U) {
+              io.endOfBlock := true.B
+              state := StreamState.searchDC
+              searchLen := 1.U
+            } .otherwise {
+              tempRun := run
+              tempCategory := size 
+              state := StreamState.readAC
+            }
+         } .otherwise {
+            when(searchLen < 16.U) {
+              searchLen := searchLen + 1.U
+            }
+         }
+       }
+    }
+
+    is(StreamState.readAC) {
+       when(count >= tempCategory) {
+         val vliBits = buffer >> (count - tempCategory)
+         val shiftAmt = tempCategory - 1.U
+         val msb = (vliBits >> shiftAmt)(0)
+         
+         val acVal = Wire(SInt(12.W))
+         when(msb) {
+           acVal := vliBits.asSInt
+         } .otherwise {
+           val mask = (1.U << tempCategory) - 1.U
+           acVal := (vliBits - mask).asSInt
+         }
+         
+         io.outAC.valid := true.B
+         io.outAC.bits.run := tempRun
+         io.outAC.bits.value := acVal
+         
+         nextCount := count - tempCategory
+         nextBuffer := buffer & ((1.U << (count - tempCategory)) - 1.U)
+         
+         acCounter := acCounter + 1.U
+
+         when (acCounter === 62.U) {
+            state := StreamState.searchDC
+            io.endOfBlock := true.B
+         } .otherwise {
+            state := StreamState.searchAC
+         }
+         searchLen := 1.U
+       }
     }
   }
 
-  // 從 runSize 中提取 run 和 size
-  io.out.run := matchEntry.runSize(7, 4)  // 高4位是 run
-  io.out.size := matchEntry.runSize(3, 0)  // 低4位是 size
-
-  // 解碼振幅值
-  val size = io.out.size
-  when(size === 0.U) {
-    io.out.amplitude := 0.S
-  }.otherwise {
-    // 從輸入位元中取出額外的位元表示實際值
-    val mask = (1.U << size) - 1.U
-    val absValue = io.in.bits & mask
-    // 如果最高位是 1，則是正數；否則是負數
-    when(io.in.bits(size.asUInt - 1.U)) {
-      io.out.amplitude := absValue.asSInt
-    }.otherwise {
-      io.out.amplitude := ((-absValue).asSInt - 1.S)
-    }
+  when(io.in.valid) { 
+    buffer := (nextBuffer << 1) | io.in.bits.asUInt
+    count := nextCount + 1.U
+  } .otherwise {
+    buffer := nextBuffer
+    count := nextCount
   }
 }

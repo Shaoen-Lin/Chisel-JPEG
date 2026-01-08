@@ -78,7 +78,7 @@ class QuantizationChisel(p: JPEGParams) extends Module {
     switch(stateReg){
         is(QuantState.idle){
             when(io.in.fire){
-                dataReg := VecInit(io.in.bits.data.map(row => VecInit(row.map(_ / 1000000.S))))
+                dataReg := io.in.bits.data
                 quantTabReg := io.quantTable
                 stateReg := QuantState.quant
                 outValid := false.B
@@ -86,26 +86,17 @@ class QuantizationChisel(p: JPEGParams) extends Module {
         }
 
         is(QuantState.quant){
-            // performs round to the nearest integer, -.5 -> -1, .49 -> 0.
-            // TODO fix -1.49 rounding up to -2 in Chisel
-            when(dataReg(rCounter.value)(cCounter.value) < 0.S){
-                val remainder = dataReg(rCounter.value)(cCounter.value) % quantTabReg(rCounter.value)(cCounter.value)
-                when(remainder <= (quantTabReg(rCounter.value)(cCounter.value) / -2.S)){
-                    outputReg(rCounter.value)(cCounter.value) := (dataReg(rCounter.value)(cCounter.value) / quantTabReg(rCounter.value)(cCounter.value)) - 1.S  
-                }
-                .otherwise{
-                    outputReg(rCounter.value)(cCounter.value) := dataReg(rCounter.value)(cCounter.value) / quantTabReg(rCounter.value)(cCounter.value)
-                }
+            val currentData = dataReg(rCounter.value)(cCounter.value)
+            val currentQuant = quantTabReg(rCounter.value)(cCounter.value)
+            val combinedDivisor = currentQuant
+
+            when(currentData < 0.S){
+                outputReg(rCounter.value)(cCounter.value) := (currentData - (combinedDivisor / 2.S)) / combinedDivisor
             }
             .otherwise{
-                val remainder = dataReg(rCounter.value)(cCounter.value) % quantTabReg(rCounter.value)(cCounter.value)
-                when(remainder >= (quantTabReg(rCounter.value)(cCounter.value) / 2.S)){
-                    outputReg(rCounter.value)(cCounter.value) := (dataReg(rCounter.value)(cCounter.value) / quantTabReg(rCounter.value)(cCounter.value)) + 1.S
-                }
-                .otherwise{
-                    outputReg(rCounter.value)(cCounter.value) := dataReg(rCounter.value)(cCounter.value) / quantTabReg(rCounter.value)(cCounter.value)
-                }
+                outputReg(rCounter.value)(cCounter.value) := (currentData + (combinedDivisor / 2.S)) / combinedDivisor
             }
+
             when(cCounter.inc()) {
                 rCounter.inc()
             }
@@ -113,10 +104,9 @@ class QuantizationChisel(p: JPEGParams) extends Module {
             when(rCounter.value === (p.numRows - 1).U && cCounter.value === (p.numCols - 1).U) {
                 outValid := true.B
                 stateReg := QuantState.idle
-            }
+            }    
         }
     }
-
 }
 
 /**
@@ -125,61 +115,79 @@ class QuantizationChisel(p: JPEGParams) extends Module {
   * @param p JPEG Parameters
   * 
   * IO
-  * @param data Data to be use for Inverse Quantization
+  * @param data Data to be use for Inverse Quantization (from ZigZag output)
   * @param quantTable Quantization Table to use
   * 
-  * @return out Result of Inverse Quantization using quantTable and data
+  * @return out Result of Inverse Quantization (ready for IDCT)
   * @return state Current state of state machine
   */
 class InverseQuantizationChisel(p: JPEGParams) extends Module {
     val io = IO(new Bundle {
+        // *** 修正 1: 輸入改為 SInt(16.W) 以匹配 Delta/ZigZag 輸出 ***
         val in = Flipped(Valid(new Bundle{
-            val data = Input(Vec(p.numRows, Vec(p.numCols, SInt(12.W))))
+            val data = Input(Vec(p.numRows, Vec(p.numCols, SInt(16.W))))
         }))
-        val out = Valid(Vec(p.numRows, Vec(p.numCols, SInt(12.W))))
+        
+        // *** 修正 2: 輸出改為 SInt(16.W) 避免不必要的寬度擴展 ***
+        // JPEG 係數範圍：-2048 ~ 2047 (12-bit signed)
+        // 乘以 Quant Table (最大 255): -522240 ~ 522240
+        // 16-bit signed 範圍：-32768 ~ 32767 - 需要擴展到 20-bit 或以上
+        val out = Valid(Vec(p.numRows, Vec(p.numCols, SInt(20.W))))
+        
         val quantTable = Input(Vec(p.numRows, Vec(p.numCols, SInt(12.W))))
         val state = Output(QuantState())
     })
 
-    // registers to hold io
-    val outputReg = RegInit(VecInit(Seq.fill(p.numRows)(VecInit(Seq.fill(p.numCols)(0.S(12.W))))))
-    val dataReg = RegInit(VecInit(Seq.fill(p.numRows)(VecInit(Seq.fill(p.numCols)(0.S(12.W))))))
+    // *** 修正 3: 內部暫存器寬度調整 ***
+    val outputReg = RegInit(VecInit(Seq.fill(p.numRows)(VecInit(Seq.fill(p.numCols)(0.S(20.W))))))
+    val dataReg = RegInit(VecInit(Seq.fill(p.numRows)(VecInit(Seq.fill(p.numCols)(0.S(16.W))))))
     val quantTabReg = RegInit(VecInit(Seq.fill(p.numRows)(VecInit(Seq.fill(p.numCols)(0.S(12.W))))))
+    val outValid = RegInit(false.B)
 
-    // assigns outputs
     val stateReg = RegInit(QuantState.idle)
-    io.out.valid := false.B
-    io.state := stateReg
-    io.out.bits := outputReg
-
-    // row and col counters
     val rCounter = Counter(p.numRows)
     val cCounter = Counter(p.numCols)
+    
+    io.state := stateReg
+    io.out.valid := outValid
+    io.out.bits := outputReg
 
-    // Statemachine logic
     switch(stateReg){
         is(QuantState.idle){
-            when(io.in.fire){
+            when(io.in.valid){
                 dataReg := io.in.bits.data
                 quantTabReg := io.quantTable
                 stateReg := QuantState.quant
+                outValid := false.B
+                
+                // 重置計數器
+                rCounter.reset()
+                cCounter.reset()
             }
         }
 
         is(QuantState.quant){
-            // undoing quantization
-            outputReg(rCounter.value)(cCounter.value) := dataReg(rCounter.value)(cCounter.value) * quantTabReg(rCounter.value)(cCounter.value)
+            // *** 修正 4: 確保乘法結果不會溢出 ***
+            // 16-bit * 12-bit = 28-bit (理論上)
+            // 但實際範圍較小，20-bit 足夠
+            val data16 = dataReg(rCounter.value)(cCounter.value)
+            val quant12 = quantTabReg(rCounter.value)(cCounter.value)
             
+            // 將兩個運算元擴展後再相乘，確保不會溢出
+            val result = (data16.asSInt * quant12.asSInt).asSInt
+            
+            outputReg(rCounter.value)(cCounter.value) := result
+            
+            // 計數器邏輯
             when(cCounter.inc()) {
                 rCounter.inc()
             }
 
+            // 結束條件
             when(rCounter.value === (p.numRows - 1).U && cCounter.value === (p.numCols - 1).U) {
-                io.out.valid := true.B
+                outValid := true.B
                 stateReg := QuantState.idle
             }
         }
     }
-
 }
-

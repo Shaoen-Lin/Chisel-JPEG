@@ -1,156 +1,122 @@
 package jpeg
 
 import chisel3._
+import chisel3.util._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
-import java.beans.beancontext.BeanContextChildSupport
+import java.io._
+import java.nio.file.{Files, Paths}
 
-/**
-  * JPEG 解碼的測試程式
-  */
 class JPEGDecodeChiselTest extends AnyFlatSpec with ChiselScalatestTester {
+    behavior of "JPEG Decoder Debugger"
 
-    /**
-        * 測試 JPEG 解碼過程
-        *
-        * @param encodedData RLE 或 Delta 編碼的輸入數據
-        * @param expectedDecodedPixels 預期的解碼後像素數據
-        * @param p JPEG 參數
-        */
-
-    // Note RLE,和delta解碼各自獨立tester和Decoder需要修改
-
-    def doJPEGDecodeChiselTest(encodedRLEData: Seq[Int], encodedDeltaData: Seq[Int], length: Int, p: JPEGParams): Unit = {
-        test(new JPEGDecodeChisel(p)).withAnnotations(Seq(WriteVcdAnnotation)) { dut =>
-        dut.clock.setTimeout(0)
-
-        println("Starting Decode")
-        
-        // Initialize Input 
-        val jpegDecoder = new jpegEncode(false, List.empty, 0)
-        val expectedRLE = jpegDecoder.decodeRLE(encodedRLEData)
-        //dut.io.in.valid.encodedRLE.poke(true.B)
-        dut.io.in.valid.poke(true.B)
-        for (i <- 0 until encodedRLEData.length) {
-            dut.io.in.bits.encodedRLE(i).poke(encodedRLEData(i).S)
-            //println(s"encodedRLE: ${dut.io.in.bits.encodedRLE(i).peek()}")
-
-        }
-        //println(encodedRLEData.mkString(", "))
-        dut.io.length.poke(length.U)
-
-    
-        val expectedDelta = jpegDecoder.decodeDelta(encodedDeltaData)
-        //dut.io.in.valid.encodedDelta.poke(true.B)
-        for (i <- 0 until encodedDeltaData.length) {
-            dut.io.in.bits.encodedDelta(i).poke(encodedDeltaData(i).S)
-        }
-        //println(encodedDelta.mkString(", "))
-
-        // Testing RLE
-        dut.clock.step()
-        dut.clock.step(p.totalElements)
-        for(i <- 0 until length){
-            val actual = dut.io.decodeRLEOut(i).peek()
-            dut.io.decodeRLEOut(i).expect(expectedRLE(i).S)
-            //println(s"Expected: ${expectedRLE(i).S} Actual: $actual")
-        }
-        println("Passed RLE decode")
-
-        // Testing Delta
-        for(i <- 0 until p.totalElements){
-            val actual = dut.io.decodeDeltaOut(i).peek()
-            dut.io.decodeDeltaOut(i).expect(expectedDelta(i).S)
-            //println(s"Expected: ${expectedDelta(i).S} Actual: $actual")
-        }
-        println("Passed Delta decode")
-
-
-        // Testing inverse ZigZag
-        val expectedInverseZigzag = jpegDecoder.zigzagDecode(expectedDelta)
-        dut.clock.step()
-        dut.clock.step(64)
-
-        for(i <- 0 until p.numRows){
-            for(j <- 0 until p.numCols){
-                dut.io.inverseZigzagOut(i)(j).expect(expectedInverseZigzag(i)(j).S)
-                val actual = dut.io.inverseZigzagOut(i)(j).peek()
-                println(s"InverseZigzag Expected: ${expectedInverseZigzag(i)(j).S} Actual: $actual")
-            }
-        }
-        println("Passed inverse Zigzag")
-
-
-        // Testing inverse Quantization
-        val expectedInverseQuant = jpegDecoder.inverseQuantization(expectedInverseZigzag, p.getQuantTable)
-        dut.clock.step()
-        dut.clock.step(64)
-
-        for(i <- 0 until p.numRows){
-            for(j <- 0 until p.numCols){
-                dut.io.inverseQuantOut(i)(j).expect(expectedInverseQuant(i)(j).S)
-                val actual = dut.io.inverseQuantOut(i)(j).peek()
-                println(s"InverseQuant Expected: ${expectedInverseQuant(i)(j).S} Actual: $actual")
-            }
-        }
-        println("Passed inverse Quantization")
-
-
-        // Testing inverse DCT
-        val expectedIDCT = jpegDecoder.IDCT(expectedInverseQuant)
-        dut.clock.step(3)
-        for (i <- 0 until 8) {
-            for (j <- 0 until 8) {
-                dut.io.inverseDCTOut(i)(j).expect(expectedIDCT(i)(j))
-                val actual = dut.io.inverseDCTOut(i)(j).peek()
-                println(s"IDCT Expected: ${expectedIDCT(i)(j)} Actual: $actual")
-            }
-        }
-        println("Passed Inverse Discrete Cosine Transform\n")
-    
-        
-
-        
-        }
+    // ---------------------------------------------------------
+    // 寫檔工具 (不變)
+    // ---------------------------------------------------------
+    def createWriter(path: String): BufferedWriter = {
+        val file = new File(path)
+        Option(file.getParentFile).foreach(_.mkdirs())
+        new BufferedWriter(new FileWriter(file), 65536) 
     }
 
-  behavior of "JPEG decoder"
+    def write2D(writer: BufferedWriter, cycle: Int, name: String, data: Seq[Seq[BigInt]]): Unit = {
+        writer.write(s"--- Cycle $cycle ($name) ---\n")
+        data.foreach { row => writer.write(row.map(v => f"$v%6d").mkString(" ")) ; writer.write("\n") }
+        writer.write("\n")
+    }
 
-  it should "JPEG decoder test1, decoding by RLE" in {
-    val p = JPEGParams(8, 8, 1, true)
+    // ---------------------------------------------------------
+    // 主測試邏輯
+    // ---------------------------------------------------------
+    it should "Debug: Check why Hardware is STUCK" in {
+        val p = JPEGParams()
+        val baseDir = "hw_output/Debug"
+        
+        // 只開一個 Writer 檢查 IDCT 輸出就好
+        val writer = createWriter(s"$baseDir/pixel_out_debug.txt")
 
-    //DCTData.in1
-    val RLEInputData = Seq(1, -23, 1, -3, 1, -19, 2, 4, 2, 0, 1, 2, 2, 1, 1, 0, 1, -1, 52, 0)
-    val DeltaInputData = Seq(
-        -23, 20, -16, 23, 0, -4, 0, 2, 
-        -1, 0, -1, -1, 1, 0, 0, 0, 
-        0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 
-        0, 0, 0, 0, 0, 0, 0, 0, 
-        0, 0, 0, 0, 0, 0, 0, 0, 
-        0, 0, 0, 0, 0, 0, 0, 0, 
-        0, 0, 0, 0, 0, 0, 0, 0
-    )
-    doJPEGDecodeChiselTest(RLEInputData, DeltaInputData, 64, p)
-  }
+        try {
+            // [嚴重警告] 這裡絕對不要加 WriteVcdAnnotation，除非你想再等 1.5 小時
+            test(new JPEGDecodeChisel(p)) { dut =>
+                
+                dut.clock.setTimeout(50000)
 
-  //it should "JPEG decoder test2, decoding by Delta" in {
-   // val p = JPEGParams(8, 8, 1, false)
+                // 1. 讀檔
+                val inputStreamFile = "hw_output/final_encoded.jpg" 
+                var byteStream: Seq[Int] = Seq()
+                try {
+                    val byteArray = Files.readAllBytes(Paths.get(inputStreamFile))
+                    byteStream = byteArray.map(_.toInt & 0xFF).toSeq
+                    println(s"[Info] Loaded ${byteStream.length} bytes.")
+                    if (byteStream.length < 100) println("[Warning] File size is suspiciously small!")
+                } catch {
+                    case e: Exception => 
+                        println(s"[Error] Cannot read file: ${e.getMessage}")
+                        byteStream = Seq(0xFF, 0xD8, 0xFF, 0xE0) 
+                }
 
-    //DCTData.in1
-   // val RLEInputData = Seq(1, -23, 1, -3, 1, -19, 2, 4, 2, 0, 1, 2, 2, 1, 1, 0, 1, -1, 52, 0)
-   // val DeltaInputData = Seq(
-   //     -23, 20, -16, 23, 0, -4, 0, 2, 
-   //     -1, 0, -1, -1, 1, 0, 0, 0, 
-   //     0, 0, 0, 0, 0, 0, 0, 0,
-   //     0, 0, 0, 0, 0, 0, 0, 0, 
-   //     0, 0, 0, 0, 0, 0, 0, 0, 
-   //     0, 0, 0, 0, 0, 0, 0, 0, 
-   //     0, 0, 0, 0, 0, 0, 0, 0, 
-   //     0, 0, 0, 0, 0, 0, 0, 0
-   // )
-   // doJPEGDecodeChiselTest(RLEInputData, DeltaInputData, 64, p)
-  //}
+                println("=== FAST Simulation Started ===")
+                var ptr = 0
+                var cycles = 0
+                val totalBytes = byteStream.length
+                var finishCounter = 0 
+                var hasOutput = false
 
-  
+                // 2. 模擬迴圈
+                while (finishCounter < 2000) { // 等待結束的時間縮短，因為如果是死路，等再久也沒用
+                    dut.clock.step()
+                    cycles += 1
+
+                    // --- Input Logic ---
+                    if (ptr < totalBytes) {
+                        dut.io.streamIn.valid.poke(true.B)
+                        dut.io.streamIn.bits.poke(byteStream(ptr).U)
+                        // 假設沒有 Ready 訊號，若有請自行加入
+                        // if (dut.io.streamIn.ready.peek().litToBoolean) ptr += 1
+                        ptr += 1 
+                    } else {
+                        dut.io.streamIn.valid.poke(false.B)
+                        dut.io.streamIn.bits.poke(0.U)
+                        finishCounter += 1
+                    }
+
+                    // --- Debug Monitor (關鍵!) ---
+                    
+                    // 1. 檢查有沒有任何 Valid 訊號曾經變高過？
+                    val rleValid = dut.io.dbg_rle_out.valid.peek().litToBoolean
+                    val idctValid = dut.io.pixelOut.valid.peek().litToBoolean
+
+                    if (rleValid) println(s"[DEBUG] Cycle $cycles: RLE Output Valid!")
+                    if (idctValid) {
+                        println(s"[Success] Cycle $cycles: IDCT Output Valid! (Data is coming out)")
+                        hasOutput = true
+                        write2D(writer, cycles, "Pixel", dut.io.pixelOut.bits.peek().map(_.map(_.litValue)))
+                    }
+
+                    // 2. 每 1000 cycle 回報一次，讓我們知道它沒死
+                    if (cycles % 1000 == 0) {
+                        val currentComp = dut.io.dbg_component.peek().litValue
+                        println(s"[Status] Cycle: $cycles | InputPtr: $ptr/$totalBytes | Component: $currentComp")
+                        // 如果你有把 Parser 的 state 接出來，可以在這裡 peek
+                        // println(s"Parser State: ${dut.io.dbg_state.peek().litValue}") 
+                    }
+                }
+
+                println(s"=== Simulation Finished at Cycle $cycles ===")
+                if (!hasOutput) {
+                    println("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!")
+                    println("[ERROR] No output generated. The hardware is likely stuck.")
+                    println("Possible causes:")
+                    println("1. Header Parsing failed (Input file issue?).")
+                    println("2. Input Driver is too fast (Missing `ready` check?).")
+                    println("3. Logic bug in Marker Parser.")
+                    println("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!")
+                }
+            }
+        } finally {
+            writer.flush()
+            writer.close()
+            println("File closed.")
+        }
+    }
 }

@@ -1,0 +1,182 @@
+package jpeg
+
+import chisel3._
+import chisel3.util._
+import chisel3.stage.{ChiselStage, ChiselGeneratorAnnotation}
+import firrtl.options.TargetDirAnnotation 
+
+class JPEGEncodeChisel(p: JPEGParams) extends Module {
+    val io = IO(new Bundle {
+        val in = Flipped(Valid(new Bundle {
+            val yComponent = Input(Vec(p.givenRows, Vec(p.givenCols, SInt(9.W))))
+            val cbComponent = Input(Vec(p.givenRows, Vec(p.givenCols, SInt(9.W))))
+            val crComponent = Input(Vec(p.givenRows, Vec(p.givenCols, SInt(9.W))))
+        }))
+        val dctOutY = Output(Vec(8, Vec(8, SInt(32.W))))
+        val quantOutY = Output(Vec(p.numRows, Vec(p.numCols, SInt(32.W))))
+        val zigzagOutY = Output(Vec(p.totalElements, SInt(32.W)))
+        val encodedRLEY = Output(Vec(p.maxOutRLE, SInt(16.W)))
+        val encodedDeltaY = Output(Vec(p.totalElements, SInt(16.W)))
+        
+        val dctOutCb = Output(Vec(8, Vec(8, SInt(32.W))))
+        val quantOutCb = Output(Vec(p.numRows, Vec(p.numCols, SInt(32.W))))
+        val zigzagOutCb = Output(Vec(p.totalElements, SInt(32.W)))
+        val encodedRLECb = Output(Vec(p.maxOutRLE, SInt(16.W)))
+        val encodedDeltaCb = Output(Vec(p.totalElements, SInt(16.W)))
+
+        val dctOutCr = Output(Vec(8, Vec(8, SInt(32.W))))
+        val quantOutCr = Output(Vec(p.numRows, Vec(p.numCols, SInt(32.W))))
+        val zigzagOutCr = Output(Vec(p.totalElements, SInt(32.W)))
+        val encodedRLECr = Output(Vec(p.maxOutRLE, SInt(16.W)))
+        val encodedDeltaCr = Output(Vec(p.totalElements, SInt(16.W)))
+        
+        val bitstreamY = Valid(UInt(16.W))
+        val bitstreamCb = Valid(UInt(16.W))
+        val bitstreamCr = Valid(UInt(16.W))
+
+        val doneY = Output(Bool())
+        val doneCb = Output(Bool())
+        val doneCr = Output(Bool())
+    })
+
+    // === Y Channel ===
+    val dctModuleY = Module(new DCTChisel)
+    val quantModuleY = Module(new QuantizationChisel(p.copy(qtChoice = 1)))
+    val zigzagModuleY = Module(new ZigZagChisel(p))
+    // [新增] Huffman 模組
+    val huffmanY = Module(new HuffmanStreamEncoder(p))
+
+    dctModuleY.io.in.valid := io.in.valid
+    dctModuleY.io.in.bits.matrixIn := io.in.bits.yComponent
+    quantModuleY.io.in.valid := dctModuleY.io.dctOut.valid
+    quantModuleY.io.in.bits.data := dctModuleY.io.dctOut.bits
+    quantModuleY.io.quantTable := VecInit(p.getQuantTable.map(row => VecInit(row.map(_.S(12.W)))))
+    zigzagModuleY.io.in.valid := quantModuleY.io.out.valid
+    zigzagModuleY.io.in.bits.matrixIn := quantModuleY.io.out.bits
+    
+    val rleY = Module(new RLEChiselEncode(p))
+    val deltaY = Module(new DeltaChiselEncode(p))
+    
+    // Edge Detector (保留你的修正)
+    val zigzagY_valid_prev = RegNext(zigzagModuleY.io.zigzagOut.valid, false.B)
+    val zigzagY_valid_edge = zigzagModuleY.io.zigzagOut.valid && !zigzagY_valid_prev
+    
+    rleY.io.in.valid := zigzagY_valid_edge
+    rleY.io.in.bits.data := zigzagModuleY.io.zigzagOut.bits
+    deltaY.io.in.valid := zigzagY_valid_edge
+    deltaY.io.in.bits.data := zigzagModuleY.io.zigzagOut.bits
+
+    // [新增] 連接 Huffman
+    // 當 RLE 輸出有效時，啟動 Huffman (此時 Delta 肯定也好了)
+    huffmanY.io.valid := rleY.io.out.valid
+    huffmanY.io.isLuminance := true.B
+    huffmanY.io.dcDiff := deltaY.io.out.bits(0) // Delta 只取 index 0
+    huffmanY.io.acRLE := rleY.io.out.bits
+
+    // 輸出連接
+    io.bitstreamY := huffmanY.io.out
+    
+    // [關鍵] Done 訊號改由 Huffman 決定 (因為它是最後一關)
+    io.doneY := huffmanY.io.done
+
+    io.dctOutY := dctModuleY.io.dctOut.bits
+    io.quantOutY := quantModuleY.io.out.bits
+    io.zigzagOutY := zigzagModuleY.io.zigzagOut.bits
+    io.encodedRLEY := rleY.io.out.bits
+    io.encodedDeltaY := deltaY.io.out.bits
+
+    // === Cb Channel ===
+    val pCb = p.copy(qtChoice = 2)
+    val dctModuleCb = Module(new DCTChisel)
+    val quantModuleCb = Module(new QuantizationChisel(pCb))
+    val zigzagModuleCb = Module(new ZigZagChisel(p))
+    // [新增]
+    val huffmanCb = Module(new HuffmanStreamEncoder(p))
+
+    dctModuleCb.io.in.valid := io.in.valid
+    dctModuleCb.io.in.bits.matrixIn := io.in.bits.cbComponent
+    quantModuleCb.io.in.valid := dctModuleCb.io.dctOut.valid
+    quantModuleCb.io.in.bits.data := dctModuleCb.io.dctOut.bits
+    quantModuleCb.io.quantTable := VecInit(pCb.getQuantTable.map(row => VecInit(row.map(_.S(12.W)))))
+    zigzagModuleCb.io.in.valid := quantModuleCb.io.out.valid
+    zigzagModuleCb.io.in.bits.matrixIn := quantModuleCb.io.out.bits
+
+    val rleCb = Module(new RLEChiselEncode(p))
+    val deltaCb = Module(new DeltaChiselEncode(p))
+    
+    val zigzagCb_valid_prev = RegNext(zigzagModuleCb.io.zigzagOut.valid, false.B)
+    val zigzagCb_valid_edge = zigzagModuleCb.io.zigzagOut.valid && !zigzagCb_valid_prev
+    
+    rleCb.io.in.valid := zigzagCb_valid_edge
+    rleCb.io.in.bits.data := zigzagModuleCb.io.zigzagOut.bits
+    deltaCb.io.in.valid := zigzagCb_valid_edge
+    deltaCb.io.in.bits.data := zigzagModuleCb.io.zigzagOut.bits
+
+    // [新增] 連接 Huffman
+    huffmanCb.io.valid := rleCb.io.out.valid
+    huffmanCb.io.isLuminance := false.B // Chrominance
+    huffmanCb.io.dcDiff := deltaCb.io.out.bits(0)
+    huffmanCb.io.acRLE := rleCb.io.out.bits
+
+    io.bitstreamCb := huffmanCb.io.out
+    io.doneCb := huffmanCb.io.done
+
+    io.dctOutCb := dctModuleCb.io.dctOut.bits
+    io.quantOutCb := quantModuleCb.io.out.bits
+    io.zigzagOutCb := zigzagModuleCb.io.zigzagOut.bits
+    io.encodedRLECb := rleCb.io.out.bits
+    io.encodedDeltaCb := deltaCb.io.out.bits
+
+    // === Cr Channel ===
+    val pCr = p.copy(qtChoice = 2)
+    val dctModuleCr = Module(new DCTChisel)
+    val quantModuleCr = Module(new QuantizationChisel(pCr))
+    val zigzagModuleCr = Module(new ZigZagChisel(p))
+    // [新增]
+    val huffmanCr = Module(new HuffmanStreamEncoder(p))
+
+    dctModuleCr.io.in.valid := io.in.valid
+    dctModuleCr.io.in.bits.matrixIn := io.in.bits.crComponent
+    quantModuleCr.io.in.valid := dctModuleCr.io.dctOut.valid
+    quantModuleCr.io.in.bits.data := dctModuleCr.io.dctOut.bits
+    quantModuleCr.io.quantTable := VecInit(pCr.getQuantTable.map(row => VecInit(row.map(_.S(12.W)))))
+    zigzagModuleCr.io.in.valid := quantModuleCr.io.out.valid
+    zigzagModuleCr.io.in.bits.matrixIn := quantModuleCr.io.out.bits
+
+    val rleCr = Module(new RLEChiselEncode(p))
+    val deltaCr = Module(new DeltaChiselEncode(p))
+    
+    val zigzagCr_valid_prev = RegNext(zigzagModuleCr.io.zigzagOut.valid, false.B)
+    val zigzagCr_valid_edge = zigzagModuleCr.io.zigzagOut.valid && !zigzagCr_valid_prev
+    
+    rleCr.io.in.valid := zigzagCr_valid_edge
+    rleCr.io.in.bits.data := zigzagModuleCr.io.zigzagOut.bits
+    deltaCr.io.in.valid := zigzagCr_valid_edge
+    deltaCr.io.in.bits.data := zigzagModuleCr.io.zigzagOut.bits
+
+    // [新增] 連接 Huffman
+    huffmanCr.io.valid := rleCr.io.out.valid
+    huffmanCr.io.isLuminance := false.B // Chrominance
+    huffmanCr.io.dcDiff := deltaCr.io.out.bits(0)
+    huffmanCr.io.acRLE := rleCr.io.out.bits
+
+    io.bitstreamCr := huffmanCr.io.out
+    io.doneCr := huffmanCr.io.done
+
+    io.dctOutCr := dctModuleCr.io.dctOut.bits
+    io.quantOutCr := quantModuleCr.io.out.bits
+    io.zigzagOutCr := zigzagModuleCr.io.zigzagOut.bits
+    io.encodedRLECr := rleCr.io.out.bits
+    io.encodedDeltaCr := deltaCr.io.out.bits
+}
+
+object GenerateVerilog extends App {
+    val params = JPEGParams(8, 8, 1, true)
+    (new ChiselStage).execute(
+        args, 
+        Seq(
+            ChiselGeneratorAnnotation(() => new JPEGEncodeChisel(params)),
+            TargetDirAnnotation("verilog_output") 
+        )
+    )
+}
