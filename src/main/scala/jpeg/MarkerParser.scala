@@ -4,7 +4,7 @@ import chisel3._
 import chisel3.util._
 
 // ==================================================================
-// Marker Parser: 負責解析 JPEG 標記，過濾 Header，只留下壓縮資料
+// Marker Parser: 
 // ==================================================================
 class MarkerParser extends Module {
     val io = IO(new Bundle {
@@ -15,13 +15,15 @@ class MarkerParser extends Module {
     })
 
     object ParserState extends ChiselEnum {
-        val idle, checkMarker, readLen1, readLen2, skipData, waitForSOS, inScan, handleStuffing = Value
+        val idle, checkMarker, readLen1, readLen2, skipData, inScan, handleStuffing = Value
     }
     import ParserState._
 
     val state = RegInit(idle)
     val lengthCtr = Reg(UInt(16.W))
     val isScan = RegInit(false.B)
+    
+    val isSOSHeader = RegInit(false.B)
 
     io.out.valid := false.B
     io.out.bits := 0.U
@@ -38,7 +40,8 @@ class MarkerParser extends Module {
             when(io.in.valid) {
                 val byte = io.in.bits
                 when(byte === 0xDA.U) { 
-                    state := waitForSOS 
+                    isSOSHeader := true.B
+                    state := readLen1
                 } .elsewhen(byte === 0xD8.U) { 
                     state := idle 
                 } .elsewhen(byte === 0xD9.U) {
@@ -46,6 +49,7 @@ class MarkerParser extends Module {
                 } .elsewhen(byte === 0x00.U) {
                     state := idle
                 } .otherwise {
+                    isSOSHeader := false.B
                     state := readLen1
                 }
             }
@@ -66,16 +70,19 @@ class MarkerParser extends Module {
         is(skipData) {
             when(io.in.valid) {
                 when(lengthCtr === 0.U) {
-                    when(io.in.bits === 0xFF.U) { state := checkMarker }
-                    .otherwise { state := idle }
+                    when(isSOSHeader) {
+                        isScan := true.B
+                        state := inScan
+                        io.out.valid := true.B
+                        io.out.bits := io.in.bits
+                    } .otherwise {
+                        when(io.in.bits === 0xFF.U) { state := checkMarker }
+                        .otherwise { state := idle }
+                    }
                 } .otherwise {
                     lengthCtr := lengthCtr - 1.U
                 }
             }
-        }
-        is(waitForSOS) {
-            isScan := true.B
-            state := inScan
         }
         is(inScan) {
             when(io.in.valid) {

@@ -7,7 +7,7 @@ import chisel3.util._
 // Shared Huffman Tables (Pure Data)
 // ==================================================================
 object HuffmanTables {
-  // 原始資料：(RunSize, Code, Length)
+  // (RunSize, Code, Length)
   val lumAcEntries = Seq(
     (0x00, 0x0A, 4), (0x01, 0x00, 2), (0x02, 0x01, 2), (0x03, 0x04, 3),
     (0x04, 0x0B, 4), (0x05, 0x1A, 5), (0x06, 0x78, 7), (0x07, 0xF8, 8),
@@ -23,7 +23,7 @@ object HuffmanTables {
     (0x51, 0x7A, 7), (0x52, 0x7F7, 11), (0x53, 0xFF9E, 16), (0x54, 0xFF9F, 16), (0x55, 0xFFA0, 16),
     (0x56, 0xFFA1, 16), (0x57, 0xFFA2, 16), (0x58, 0xFFA3, 16), (0x59, 0xFFA4, 16), (0x5A, 0xFFA5, 16),
     (0x61, 0x7B, 7), (0x62, 0xFF6, 12), (0x63, 0xFFA6, 16), (0x64, 0xFFA7, 16), (0x65, 0xFFA8, 16),
-    (0x66, 0xFFA9, 16), (0x67, 0xFFAA, 16), (0x68, 0xFFAB, 16), (0x69, 0xFFAC, 16), (0x6A, 0xFFAD, 16),
+    (0x66, 0xFFAA, 16), (0x67, 0xFFAB, 16), (0x68, 0xFFAC, 16), (0x69, 0xFFAD, 16), (0x6A, 0xFFAD, 16),
     (0x71, 0xFA, 8), (0x72, 0xFF7, 12), (0x73, 0xFFAE, 16), (0x74, 0xFFAF, 16), (0x75, 0xFFB0, 16),
     (0x76, 0xFFB1, 16), (0x77, 0xFFB2, 16), (0x78, 0xFFB3, 16), (0x79, 0xFFB4, 16), (0x7A, 0xFFB5, 16),
     (0x81, 0x1F8, 9), (0x82, 0x7FC0, 15), (0x83, 0xFFB6, 16), (0x84, 0xFFB7, 16), (0x85, 0xFFB8, 16),
@@ -33,7 +33,7 @@ object HuffmanTables {
     (0xA1, 0x1FA, 9), (0xA2, 0xFFC7, 16), (0xA3, 0xFFC8, 16), (0xA4, 0xFFC9, 16), (0xA5, 0xFFCA, 16),
     (0xA6, 0xFFCB, 16), (0xA7, 0xFFCC, 16), (0xA8, 0xFFCD, 16), (0xA9, 0xFFCE, 16), (0xAA, 0xFFCF, 16),
     (0xB1, 0x3F9, 10), (0xB2, 0xFFD0, 16), (0xB3, 0xFFD1, 16), (0xB4, 0xFFD2, 16), (0xB5, 0xFFD3, 16),
-    (0xB6, 0xFFD4, 16), (0xB7, 0xFFD5, 16), (0xB8, 0xFFD6, 16), (0xB9, 0xFFD7, 16), (0xBA, 0xFFD8, 16),
+    (0xB6, 0xFFD4, 16), (0xB7, 0xFFD5, 16), (0xB8, 0xFFD6, 16), (0xB9, 0xFFD9, 16), (0xBA, 0xFFD8, 16),
     (0xC1, 0x3FA, 10), (0xC2, 0xFFD9, 16), (0xC3, 0xFFDA, 16), (0xC4, 0xFFDB, 16), (0xC5, 0xFFDC, 16),
     (0xC6, 0xFFDD, 16), (0xC7, 0xFFDE, 16), (0xC8, 0xFFDF, 16), (0xC9, 0xFFE0, 16), (0xCA, 0xFFE1, 16),
     (0xD1, 0x7F8, 11), (0xD2, 0xFFE2, 16), (0xD3, 0xFFE3, 16), (0xD4, 0xFFE4, 16), (0xD5, 0xFFE5, 16),
@@ -82,15 +82,9 @@ object HuffmanTables {
     (0xF0, 0x1F5, 9)
   )
 
-  // 輔助函式：將稀疏表格轉為密集陣列 (256個項目)
   def createDenseTable(entries: Seq[(Int, Int, Int)]): Seq[UInt] = {
-    // 預設值為 0 (找不到對應)
-    // 格式: 24 bits => (Code << 8) | Length
     val table = Array.fill(256)(0.U(24.W))
-    
     for ((rs, code, len) <- entries) {
-      // rs 是 0x00 ~ 0xF0
-      // 確保 index 在範圍內
       if (rs >= 0 && rs < 256) {
         val payload = ((code << 8) | len).U(24.W)
         table(rs) = payload
@@ -99,7 +93,6 @@ object HuffmanTables {
     table.toSeq
   }
   
-  // 建立密集表 (供 Encoder 使用)
   val lumDenseTable = createDenseTable(lumAcEntries)
   val chrDenseTable = createDenseTable(chrAcEntries)
 }
@@ -107,6 +100,7 @@ object HuffmanTables {
 // ==================================================================
 // DC Encoder
 // ==================================================================
+
 class HuffmanDcEncoder extends Module {
   val io = IO(new Bundle {
     val in = Flipped(Valid(new Bundle {
@@ -119,6 +113,7 @@ class HuffmanDcEncoder extends Module {
     })
   })
 
+  // Calculate Category
   val absValue = Mux(io.in.bits.value < 0.S, -io.in.bits.value, io.in.bits.value).asUInt
   val category = Wire(UInt(4.W))
   
@@ -135,6 +130,7 @@ class HuffmanDcEncoder extends Module {
   .elsewhen(absValue <= 1023.U) { category := 10.U }
   .otherwise { category := 11.U }
 
+  // Huffman Codes
   val luminanceDcTable = VecInit(Seq(
     "b00".U(16.W), "b010".U(16.W), "b011".U(16.W), "b100".U(16.W),
     "b101".U(16.W), "b110".U(16.W), "b1110".U(16.W), "b11110".U(16.W),
@@ -147,16 +143,25 @@ class HuffmanDcEncoder extends Module {
     "b11111110".U(16.W), "b111111110".U(16.W), "b1111111110".U(16.W), "b11111111110".U(16.W)
   ))
 
+  // Length Tables
+  val lumiLengthTable = VecInit(Seq(
+      2.U, 3.U, 3.U, 3.U, 3.U, 3.U, 4.U, 5.U, 6.U, 7.U, 8.U, 9.U
+  ))
+
+  val chromaLengthTable = VecInit(Seq(
+      2.U, 2.U, 2.U, 3.U, 4.U, 5.U, 6.U, 7.U, 8.U, 9.U, 10.U, 11.U
+  ))
+
   val selectedTable = Mux(io.in.bits.isLuminance, luminanceDcTable, chrominanceDcTable)
-  val lengthTable = VecInit(Seq(2.U, 3.U, 3.U, 3.U, 3.U, 3.U, 4.U, 5.U, 6.U, 7.U, 8.U, 9.U))
+  val selectedLenTable = Mux(io.in.bits.isLuminance, lumiLengthTable, chromaLengthTable)
 
   io.out.bits.bits := selectedTable(category)
-  io.out.bits.length := lengthTable(category)
+  io.out.bits.length := selectedLenTable(category)
   io.out.valid := io.in.valid
 }
 
 // ==================================================================
-// AC Encoder (ROM-based Optimization)
+// AC Encoder (ROM-based Optimization) [Debug Version]
 // ==================================================================
 class HuffmanAcEncoder extends Module {
   val io = IO(new Bundle {
@@ -170,31 +175,42 @@ class HuffmanAcEncoder extends Module {
     })
   })
   
-  // 將 Run (4 bits) 和 Size (4 bits) 組合成 8-bit 地址
+  // Run + Size
   val runSizeIndex = Cat(io.run, io.size) // 8 bits
-
-  // 使用 VecInit (ROM) 來實作查表，完全取代 MuxLookup
-  // 這樣編譯器只需要產生一個記憶體讀取邏輯，而不是 160 層的 Mux
+  
   val lumiRom = VecInit(HuffmanTables.lumDenseTable)
   val chromRom = VecInit(HuffmanTables.chrDenseTable)
-
-  // 根據 runSize 直接讀取 ROM
+  
   val lumiResult = lumiRom(runSizeIndex)
   val chromResult = chromRom(runSizeIndex)
   
-  // 根據 Luminance/Chrominance 選擇
   val finalResult = Mux(io.isLuminance, lumiResult, chromResult)
 
-  // 解開結果 (24 bits = 16 bits Code | 8 bits Length)
-  io.out.bits := finalResult(23, 8)
-  io.out.length := finalResult(7, 0)
+  val huffCode = finalResult(23, 8)
+  val huffLen = finalResult(7, 0)
+
+  // =======================================================
+  //  VLI Calculate for Debug
+  // =======================================================
+  val vli = Wire(UInt(16.W))
+  val absAmp = io.amplitude.abs.asUInt
+  val mask = (1.U << io.size) - 1.U
+  
+  when(io.amplitude < 0.S) {
+      vli := absAmp ^ mask 
+  } .otherwise {
+      vli := absAmp
+  }
+
+  io.out.bits := huffCode
+  io.out.length := huffLen
 }
 
 // ==================================================================
 // Stream Encoder
 // ==================================================================
 object State extends ChiselEnum {
-    val idle, encodeDC, encodeAC, flush, finish = Value
+    val idle, encodeDC, encodeAC, emitEOB, flush, finish = Value
 }
   
 class HuffmanStreamEncoder(p: JPEGParams) extends Module {
@@ -208,16 +224,16 @@ class HuffmanStreamEncoder(p: JPEGParams) extends Module {
   })
 
   val dcEncoder = Module(new HuffmanDcEncoder)
-  val acEncoder = Module(new HuffmanAcEncoder)
+  val acEncoder = Module(new HuffmanAcEncoder) 
 
   val state = RegInit(State.idle) 
   val r_dcDiff = Reg(SInt(16.W))
   val r_acRLE = Reg(Vec(p.maxOutRLE, SInt(16.W)))
-  val r_isLuma = Reg(Bool())
+  val r_isLuma = RegInit(true.B)
   val idx = Reg(UInt((log2Ceil(p.maxOutRLE) + 1).W))
   
-  val bitBuffer = RegInit(0.U(48.W))
-  val bitCount = RegInit(0.U(7.W))
+  val bitBuffer = RegInit(0.U(64.W)) 
+  val bitCount = RegInit(0.U(8.W)) 
 
   def calcVLI(value: SInt): (UInt, UInt, UInt) = {
     val absVal = value.abs.asUInt
@@ -245,87 +261,128 @@ class HuffmanStreamEncoder(p: JPEGParams) extends Module {
   dcEncoder.io.in.valid := false.B
   dcEncoder.io.in.bits.value := 0.S
   dcEncoder.io.in.bits.isLuminance := r_isLuma
+  
   acEncoder.io.run := 0.U
   acEncoder.io.size := 0.U
   acEncoder.io.amplitude := 0.S 
-  acEncoder.io.isLuminance := r_isLuma
+  acEncoder.io.isLuminance := r_isLuma 
 
   io.out.valid := false.B
   io.out.bits := 0.U
   io.done := (state === State.finish)
 
   val needPop = bitCount >= 16.U
+  val nextCountPop = bitCount - 16.U
+  val outWord = (bitBuffer >> nextCountPop).asUInt(15, 0)
+  val nextBufferPop = bitBuffer & ((1.U << nextCountPop) - 1.U)
+
   when(needPop) {
     io.out.valid := true.B
-    io.out.bits := (bitBuffer >> (bitCount - 16.U))(15, 0)
+    io.out.bits := outWord
+    bitBuffer := nextBufferPop
+    bitCount := nextCountPop
+    printf("[HW-Huff-Pop] Output: %x | Rem: %d\n", outWord, nextCountPop)
   }
 
-  val effectiveCount = Mux(needPop, bitCount - 16.U, bitCount)
-  val bufferMask = (1.U << effectiveCount) - 1.U
-  val effectiveBuffer = bitBuffer & bufferMask
-
-  when(needPop) {
-     bitBuffer := effectiveBuffer
-     bitCount := effectiveCount
-  }
+  val currentBuffer = Mux(needPop, nextBufferPop, bitBuffer)
+  val currentCount  = Mux(needPop, nextCountPop, bitCount)
 
   switch(state) {
     is(State.idle) {
       when(io.valid) {
         r_dcDiff := io.dcDiff
         r_acRLE := io.acRLE
-        r_isLuma := io.isLuminance
+        r_isLuma := io.isLuminance 
+        idx := 0.U
         state := State.encodeDC
+        
+        printf("\n[HW-Huff] Start Block. Luma=%d, DC=%d\n", io.isLuminance, io.dcDiff)
       }
     }
+    
     is(State.encodeDC) {
       dcEncoder.io.in.valid := true.B
       dcEncoder.io.in.bits.value := r_dcDiff
+      
       val (size, vliVal, vliLen) = calcVLI(r_dcDiff)
       val huffCode = dcEncoder.io.out.bits.bits
       val huffLen = dcEncoder.io.out.bits.length
       val totalLen = huffLen + vliLen
-      bitBuffer := (effectiveBuffer << totalLen) | (huffCode << vliLen) | vliVal 
-      bitCount := effectiveCount + totalLen
-      idx := 0.U 
+      
+      bitBuffer := (currentBuffer << totalLen) | (huffCode << vliLen) | vliVal 
+      bitCount := currentCount + totalLen
+      
       state := State.encodeAC
     }
+
     is(State.encodeAC) {
-      when(idx >= (p.maxOutRLE.U - 1.U)) {
-        state := State.flush 
+      when(idx >= (p.maxOutRLE.U - 2.U)) {
+        state := State.emitEOB
       } .otherwise {
         val run = r_acRLE(idx)
         val value = r_acRLE(idx + 1.U)
+        
         when(run === 0.S && value === 0.S) {
-           acEncoder.io.run := 0.U
-           acEncoder.io.size := 0.U
-           val huffCode = acEncoder.io.out.bits
-           val huffLen = acEncoder.io.out.length
-           bitBuffer := (effectiveBuffer << huffLen) | huffCode
-           bitCount := effectiveCount + huffLen
-           state := State.flush
+          state := State.emitEOB
         } .otherwise {
-           val (size, vliVal, vliLen) = calcVLI(value)
-           acEncoder.io.run := run.asUInt
-           acEncoder.io.size := size
-           val huffCode = acEncoder.io.out.bits
-           val huffLen = acEncoder.io.out.length
-           val totalLen = huffLen + vliLen
-           bitBuffer := (effectiveBuffer << totalLen) | (huffCode << vliLen) | vliVal
-           bitCount := effectiveCount + totalLen
-           idx := idx + 2.U 
+          val (size, vliVal, vliLen) = calcVLI(value)
+          
+          acEncoder.io.run := run.asUInt
+          acEncoder.io.size := size
+          acEncoder.io.amplitude := value 
+          
+          val huffCode = acEncoder.io.out.bits
+          val huffLen = acEncoder.io.out.length
+          val totalLen = huffLen + vliLen
+          
+          bitBuffer := (currentBuffer << totalLen) | (huffCode << vliLen) | vliVal
+          bitCount := currentCount + totalLen
+          
+          idx := idx + 2.U 
         }
       }
     }
+
+    is(State.emitEOB) {
+        // EOB is Run=0, Size=0
+        acEncoder.io.run := 0.U
+        acEncoder.io.size := 0.U 
+        
+        val huffCode = acEncoder.io.out.bits
+        val huffLen = acEncoder.io.out.length
+        
+        printf("[HW-Huff] Emit EOB (Code=%x, Len=%d)\n", huffCode, huffLen)
+
+        bitBuffer := (currentBuffer << huffLen) | huffCode
+        bitCount := currentCount + huffLen
+        
+        state := State.flush
+    }
+
     is(State.flush) {
-      when(bitCount > 0.U) {
-        io.out.valid := true.B
-        io.out.bits := bitBuffer 
-        bitCount := 0.U
+      
+      when(bitCount >= 16.U) {
+         // Do nothing, let global pop logic drain the buffer
+         // Stay in State.flush
+      } .elsewhen(bitCount > 0.U) {
+         io.out.valid := true.B
+         
+         val shift = 16.U - bitCount
+         val leftAligned = (bitBuffer << shift)(15, 0)
+         val padMask = (1.U << shift) - 1.U
+         val finalWord = leftAligned | padMask
+         
+         io.out.bits := finalWord
+         
+         printf("[HW-Huff-Pad] Padding: %x (Count=%d)\n", finalWord, bitCount)
+         
+         bitCount := 0.U
+         state := State.finish
       } .otherwise {
-        state := State.finish
+         state := State.finish
       }
     }
+
     is(State.finish) {
        state := State.idle
     }
@@ -333,7 +390,7 @@ class HuffmanStreamEncoder(p: JPEGParams) extends Module {
 }
 
 // ==================================================================
-// DC Decoder (Restored)
+// DC Decoder 
 // ==================================================================
 class HuffmanDcDecoder extends Module {
   val io = IO(new Bundle {
@@ -360,13 +417,8 @@ class HuffmanDcDecoder extends Module {
     "b11111110".U(16.W), "b111111110".U(16.W), "b1111111110".U(16.W), "b11111111110".U(16.W)
   ))
 
-  val lumiLengthTable = VecInit(Seq(
-    2.U, 3.U, 3.U, 3.U, 3.U, 3.U, 4.U, 5.U, 6.U, 7.U, 8.U, 9.U
-  ))
-
-  val chromaLengthTable = VecInit(Seq(
-    2.U, 2.U, 2.U, 3.U, 4.U, 5.U, 6.U, 7.U, 8.U, 9.U, 10.U, 11.U
-  ))
+  val lumiLengthTable = VecInit(Seq(2.U, 3.U, 3.U, 3.U, 3.U, 3.U, 4.U, 5.U, 6.U, 7.U, 8.U, 9.U))
+  val chromaLengthTable = VecInit(Seq(2.U, 2.U, 2.U, 3.U, 4.U, 5.U, 6.U, 7.U, 8.U, 9.U, 10.U, 11.U))
 
   val selectedTable = Mux(io.in.isLuminance, luminanceDcTable, chrominanceDcTable)
   val selectedLenTable = Mux(io.in.isLuminance, lumiLengthTable, chromaLengthTable)
@@ -383,7 +435,7 @@ class HuffmanDcDecoder extends Module {
 }
 
 // ==================================================================
-// AC Decoder (Restored & Optimized)
+// AC Decoder 
 // ==================================================================
 class HuffmanAcDecoder extends Module{
   val io = IO(new Bundle {
@@ -399,9 +451,7 @@ class HuffmanAcDecoder extends Module{
     }
   })
 
-  // 1. Create Decoder Mappings (Inverse of Encoder)
-  // Input Key: Cat(Bits, Length)
-  // Output Value: Cat(RunSize, Success=1)
+  // Create Decoder Mappings (Inverse of Encoder)
   val lumiDecMapping = HuffmanTables.lumAcEntries.map { case (rs, code, len) =>
     ((code << 8) | len).U -> ((rs << 1) | 1).U(9.W)
   }
@@ -410,14 +460,14 @@ class HuffmanAcDecoder extends Module{
     ((code << 8) | len).U -> ((rs << 1) | 1).U(9.W)
   }
 
-  // 2. Lookup using MuxLookup (Updated Syntax)
+  // Lookup using MuxLookup
   val key = ((io.in.bits << 8) | io.in.length).asUInt
   val lumiRes = MuxLookup(key, 0.U(9.W))(lumiDecMapping)
   val chromRes = MuxLookup(key, 0.U(9.W))(chromDecMapping)
   
   val res = Mux(io.in.isLuminance, lumiRes, chromRes)
 
-  // 3. Unpack
+  // Unpack
   io.out.success := res(0)
   val runSize = res(8, 1)
   io.out.run := runSize(7, 4)
@@ -425,7 +475,7 @@ class HuffmanAcDecoder extends Module{
 }
 
 // ==================================================================
-// Stream Decoder (Restored)
+// Stream Decoder 
 // ==================================================================
 object StreamState extends ChiselEnum {
   val idle, searchDC, readDC, searchAC, readAC = Value
@@ -442,10 +492,13 @@ class HuffmanStreamDecoder(p: JPEGParams) extends Module {
       val value = SInt(12.W)
     })
     val endOfBlock = Output(Bool())
+    val requestAlignment = Output(Bool())
   })
 
   val dcDecoder = Module(new HuffmanDcDecoder)
   val acDecoder = Module(new HuffmanAcDecoder)
+
+  val r_isLuma = RegInit(true.B) 
 
   val buffer = RegInit(0.U(32.W)) 
   val count = RegInit(0.U(6.W))  
@@ -460,7 +513,7 @@ class HuffmanStreamDecoder(p: JPEGParams) extends Module {
   val acCounter = RegInit(0.U(6.W)) 
   val searchLen = RegInit(1.U(5.W)) 
   
-  val tempCategory = Reg(UInt(4.W)) 
+  val tempCategory = RegInit(0.U(4.W))
   val tempRun = Reg(UInt(4.W))
 
   io.outDC.valid := false.B
@@ -469,26 +522,40 @@ class HuffmanStreamDecoder(p: JPEGParams) extends Module {
   io.outAC.bits.run := 0.U
   io.outAC.bits.value := 0.S
   io.endOfBlock := false.B
+  
+  io.requestAlignment := false.B
 
+  // Masking Logic
   val currentCode = Wire(UInt(16.W))
   currentCode := 0.U
   when(count >= searchLen) {
-      currentCode := buffer >> (count - searchLen)
+      val rawShifted = buffer >> (count - searchLen)
+      val mask = (1.U << searchLen) - 1.U
+      currentCode := rawShifted & mask
   }
 
+  // Default connections
   dcDecoder.io.in.bits := currentCode
   dcDecoder.io.in.length := searchLen
-  dcDecoder.io.in.isLuminance := io.isLuminance
+  dcDecoder.io.in.isLuminance := r_isLuma
 
   acDecoder.io.in.bits := currentCode
   acDecoder.io.in.length := searchLen
-  acDecoder.io.in.isLuminance := io.isLuminance
+  acDecoder.io.in.isLuminance := r_isLuma
+
+  // Debug Force Override in searchDC
+  when(state === StreamState.searchDC) {
+      r_isLuma := io.isLuminance
+      dcDecoder.io.in.isLuminance := io.isLuminance 
+  }
 
   switch(state) {
     is(StreamState.idle) {
       when(io.in.valid) {
+        r_isLuma := io.isLuminance
         state := StreamState.searchDC
         searchLen := 1.U
+        tempCategory := 0.U
       }
     }
 
@@ -498,6 +565,7 @@ class HuffmanStreamDecoder(p: JPEGParams) extends Module {
            val cat = dcDecoder.io.out.category
            nextCount := count - searchLen 
            nextBuffer := buffer & ((1.U << (count - searchLen)) - 1.U) 
+           
            tempCategory := cat
            
            when (cat === 0.U) {
@@ -505,7 +573,7 @@ class HuffmanStreamDecoder(p: JPEGParams) extends Module {
              io.outDC.bits := 0.S
              state := StreamState.searchAC 
              acCounter := 0.U
-             searchLen := 1.U
+             searchLen := 1.U 
            } .otherwise {
              state := StreamState.readDC
            }
@@ -519,20 +587,27 @@ class HuffmanStreamDecoder(p: JPEGParams) extends Module {
  
     is(StreamState.readDC) {
       when(count >= tempCategory) {
-        val vliBits = buffer >> (count - tempCategory) 
-        val shiftAmt = tempCategory - 1.U 
-        val msb = (vliBits >> shiftAmt)(0) 
+        val rawBits = buffer >> (count - tempCategory)
+        val mask = (1.U << tempCategory) - 1.U
+        val vliBits = rawBits & mask 
         
         val diffVal = Wire(SInt(12.W))
-        when(msb) { 
-          diffVal := vliBits.asSInt
-        } .otherwise { 
-           val mask = (1.U << tempCategory) - 1.U
-           diffVal := (vliBits - mask).asSInt
+        when(tempCategory === 0.U) {
+            diffVal := 0.S
+        } .otherwise {
+            val shiftAmount = tempCategory - 1.U
+            val msb = (vliBits >> shiftAmount)(0)
+            when(msb) { diffVal := vliBits.asSInt } 
+            .otherwise { 
+              val negVal = vliBits.zext - mask.zext
+              diffVal := negVal.asSInt
+            }
         }
 
         io.outDC.valid := true.B
         io.outDC.bits := diffVal
+
+        // printf("[HW-Debug] DC Decoded: Val=%d (Hex=%x), UsingLumaTable=%d\n", diffVal, diffVal.asUInt, r_isLuma)
 
         nextCount := count - tempCategory
         nextBuffer := buffer & ((1.U << (count - tempCategory)) - 1.U)
@@ -548,21 +623,35 @@ class HuffmanStreamDecoder(p: JPEGParams) extends Module {
          when(acDecoder.io.out.success) {
             val run = acDecoder.io.out.run
             val size = acDecoder.io.out.size
-
+            
             nextCount := count - searchLen
             nextBuffer := buffer & ((1.U << (count - searchLen)) - 1.U)
 
             when (run === 0.U && size === 0.U) {
+              // printf("[HW-Huff] EOB Detected! Requesting Alignment.\n") 
               io.endOfBlock := true.B
+              io.requestAlignment := true.B
+              
               state := StreamState.searchDC
-              searchLen := 1.U
+  
+              nextCount := 0.U
+              nextBuffer := 0.U
+              searchLen := 1.U 
             } .otherwise {
               tempRun := run
               tempCategory := size 
               state := StreamState.readAC
             }
          } .otherwise {
-            when(searchLen < 16.U) {
+            when(searchLen >= 16.U) {
+              // printf("[HW-Huff] Padding detected (No match > 16 bits). Forcing EOB.\n")
+              io.endOfBlock := true.B
+              io.requestAlignment := true.B 
+              state := StreamState.searchDC
+              nextCount := 0.U 
+              nextBuffer := 0.U
+              searchLen := 1.U
+            } .otherwise {
               searchLen := searchLen + 1.U
             }
          }
@@ -571,16 +660,21 @@ class HuffmanStreamDecoder(p: JPEGParams) extends Module {
 
     is(StreamState.readAC) {
        when(count >= tempCategory) {
-         val vliBits = buffer >> (count - tempCategory)
-         val shiftAmt = tempCategory - 1.U
-         val msb = (vliBits >> shiftAmt)(0)
+         val rawBits = buffer >> (count - tempCategory)
+         val mask = (1.U << tempCategory) - 1.U
+         val vliBits = rawBits & mask
          
          val acVal = Wire(SInt(12.W))
-         when(msb) {
-           acVal := vliBits.asSInt
+         when(tempCategory === 0.U) {
+            acVal := 0.S
          } .otherwise {
-           val mask = (1.U << tempCategory) - 1.U
-           acVal := (vliBits - mask).asSInt
+             val shiftAmount = tempCategory - 1.U
+             val msb = (vliBits >> shiftAmount)(0)
+             when(msb) { acVal := vliBits.asSInt } 
+             .otherwise {
+               val negVal = vliBits.zext - mask.zext
+               acVal := negVal.asSInt
+             }
          }
          
          io.outAC.valid := true.B
@@ -598,7 +692,7 @@ class HuffmanStreamDecoder(p: JPEGParams) extends Module {
          } .otherwise {
             state := StreamState.searchAC
          }
-         searchLen := 1.U
+         searchLen := 1.U 
        }
     }
   }

@@ -16,7 +16,7 @@ object ZigZagChisel {
     }
 }
 
-// === Encoder ZigZag (保持 32.W 以配合 Quantization 輸出) ===
+// === Encoder ZigZag ===
 class ZigZagChisel(p: JPEGParams) extends Module {
     val io = IO(new Bundle {
         val in = Flipped(Valid(new Bundle {
@@ -34,7 +34,6 @@ class ZigZagChisel(p: JPEGParams) extends Module {
     val col   = RegInit(0.U(3.W))
     val isUp  = RegInit(true.B)
     
-    // [修正] validOut 預設為 false，避免 latch 住
     val validOut  = RegInit(false.B)
     validOut := false.B 
 
@@ -83,7 +82,7 @@ class ZigZagChisel(p: JPEGParams) extends Module {
                 
                 count := count + 1.U
                 when(count === (p.totalElements.U - 1.U)) {
-                    validOut := true.B // 這裡拉高，會在下一個 cycle 輸出 valid
+                    validOut := true.B 
                     stateReg := ZigZagState.idle
                 }
             }
@@ -96,15 +95,12 @@ class ZigZagChisel(p: JPEGParams) extends Module {
 
 class InverseZigZagChisel(p: JPEGParams) extends Module {
     val io = IO(new Bundle {
-        // [回復] 輸入改回並列 (一次吃 64 個)，變數名稱改回 zigzagIn
         val in = Flipped(Valid(new Bundle {
             val zigzagIn = Vec(p.totalElements, SInt(16.W))
         }))
         val matrixOut = Valid(Vec(p.numRows, Vec(p.numCols, SInt(16.W)))) 
     })
 
-    // 靜態 Zigzag 查表 (Index 0~63 -> (Row, Col))
-    // 這會生成純組合電路的連線，或者單純的 Register mapping
     val zigzagMap = Array(
         (0,0), (0,1), (1,0), (2,0), (1,1), (0,2), (0,3), (1,2),
         (2,1), (3,0), (4,0), (3,1), (2,2), (1,3), (0,4), (0,5),
@@ -116,23 +112,19 @@ class InverseZigZagChisel(p: JPEGParams) extends Module {
         (6,5), (7,4), (7,5), (6,6), (5,7), (6,7), (7,6), (7,7)
     )
 
-    // 使用 RegNext 讓訊號穩定過一個 Cycle (Pipeline Stage)
     val validReg = RegNext(io.in.valid, false.B)
     val dataReg  = RegNext(io.in.bits.zigzagIn)
 
     io.matrixOut.valid := validReg
 
-    // 初始化輸出矩陣
     for (r <- 0 until 8) {
         for (c <- 0 until 8) {
             io.matrixOut.bits(r)(c) := 0.S
         }
     }
 
-    // 核心邏輯：直接把 Input Vector 根據查表填入 Output Matrix
     for (i <- 0 until 64) {
         val (r, c) = zigzagMap(i)
-        // 這裡做簡單的 Wiring：把第 i 個輸入連到矩陣的 (r, c)
         if (i < p.totalElements) {
              io.matrixOut.bits(r)(c) := dataReg(i)
         }

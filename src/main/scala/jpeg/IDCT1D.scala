@@ -4,8 +4,8 @@ import chisel3._
 import chisel3.util._
 
 /**
-  * IDCT 1D Pipeline Module (Matrix Multiplication Version)
-  * 使用直接矩陣乘法定義，保證數學正確性，消除 Butterfly 結構錯誤。
+  * IDCT 1D Pipeline Module (8-Stage Optimized)
+  * @param inputWidth 
   */
 class IDCT1D(inputWidth: Int = 32) extends Module {
   val io = IO(new Bundle {
@@ -15,81 +15,166 @@ class IDCT1D(inputWidth: Int = 32) extends Module {
     val idctOut = Valid(Vec(8, Vec(8, SInt(32.W))))
   })
 
-  // IDCT 係數表 (Scaled by 4096)
-  // 這是標準 Type-II IDCT 係數矩陣
-  val coeffs = VecInit(Seq(
-    VecInit(Seq(4096.S, 4017.S, 3784.S, 3406.S, 2896.S, 2276.S, 1567.S, 799.S)),
-    VecInit(Seq(4096.S, 3406.S, 1567.S, -799.S, -2896.S, -4017.S, -3784.S, -2276.S)),
-    VecInit(Seq(4096.S, 2276.S, -1567.S, -4017.S, -2896.S, 799.S, 3784.S, 3406.S)),
-    VecInit(Seq(4096.S, 799.S, -3784.S, -2276.S, 2896.S, 3406.S, -1567.S, -4017.S)),
-    VecInit(Seq(4096.S, -799.S, -3784.S, 2276.S, 2896.S, -3406.S, -1567.S, 4017.S)),
-    VecInit(Seq(4096.S, -2276.S, -1567.S, 4017.S, -2896.S, -799.S, 3784.S, -3406.S)),
-    VecInit(Seq(4096.S, -3406.S, 1567.S, 799.S, -2896.S, 4017.S, -3784.S, 2276.S)),
-    VecInit(Seq(4096.S, -4017.S, 3784.S, -3406.S, 2896.S, -2276.S, 1567.S, -799.S))
-  ))
+  // --- AAN Constants ---
+  // Scale bits = 12 (4096)
+  val C4 = 2896.S(32.W) // 0.7071
+  val C2 = 3784.S(32.W) // 0.9239
+  val C6 = 1567.S(32.W) // 0.3827
 
-  // Pipeline Registers (保持 8 級延遲以匹配你的設計)
-  val stage1_in = Reg(Vec(8, Vec(8, SInt(32.W))))
-  val stage2_mul = Reg(Vec(8, Vec(8, Vec(8, SInt(32.W))))) 
-  val stage3_sum1 = Reg(Vec(8, Vec(8, Vec(4, SInt(32.W)))))
-  val stage4_sum2 = Reg(Vec(8, Vec(8, Vec(2, SInt(32.W)))))
-  val stage5_out = Reg(Vec(8, Vec(8, SInt(32.W))))
+  // --- Pipeline Registers (Expanded to 8 Stages) ---
   
+  val stage1 = Reg(Vec(8, Vec(8, SInt(32.W))))
+  val stage2 = Reg(Vec(8, Vec(8, SInt(32.W))))
+  val stage3 = Reg(Vec(8, Vec(8, SInt(32.W))))
+  val stage4 = Reg(Vec(8, Vec(8, SInt(32.W))))
+  val stage4_rot_cross = Reg(Vec(8, Vec(2, SInt(32.W)))) 
+  val stage5 = Reg(Vec(8, Vec(8, SInt(32.W))))
   val stage6 = Reg(Vec(8, Vec(8, SInt(32.W))))
   val stage7 = Reg(Vec(8, Vec(8, SInt(32.W))))
   val stage8 = Reg(Vec(8, Vec(8, SInt(32.W))))
 
-  // Valid Pipeline
-  val v1 = RegNext(io.in.valid, false.B)
-  val v2 = RegNext(v1, false.B)
-  val v3 = RegNext(v2, false.B)
-  val v4 = RegNext(v3, false.B)
-  val v5 = RegNext(v4, false.B)
-  val v6 = RegNext(v5, false.B)
-  val v7 = RegNext(v6, false.B)
-  val v8 = RegNext(v7, false.B)
+  // --- Valid Signal Pipeline (8 Stages) ---
+  val valid_s1 = RegNext(io.in.valid, false.B)
+  val valid_s2 = RegNext(valid_s1, false.B)
+  val valid_s3 = RegNext(valid_s2, false.B)
+  val valid_s4 = RegNext(valid_s3, false.B)
+  val valid_s5 = RegNext(valid_s4, false.B)
+  val valid_s6 = RegNext(valid_s5, false.B)
+  val valid_s7 = RegNext(valid_s6, false.B)
+  val valid_s8 = RegNext(valid_s7, false.B)
 
-  io.idctOut.valid := v8
-  io.idctOut.bits := stage8
+  io.idctOut.valid := valid_s8
+  io.idctOut.bits  := stage8
 
-  def mul(a: SInt, c: SInt): SInt = ((a * c) +& 2048.S >> 12).asSInt
-
-  // Stage 1: Load
-  for(r <- 0 until 8; c <- 0 until 8) {
-    stage1_in(r)(c) := io.in.bits.matrixIn(r)(c)
+  // ---------------------------------------------------------
+  // [Stage 1] Load / Reorder
+  // ---------------------------------------------------------
+  for (row <- 0 until 8) {
+    val in = io.in.bits.matrixIn(row)
+    stage1(row)(0) := in(0)
+    stage1(row)(1) := in(4)
+    stage1(row)(2) := in(2)
+    stage1(row)(3) := in(6)
+    stage1(row)(4) := in(1)
+    stage1(row)(5) := in(5)
+    stage1(row)(6) := in(3) 
+    stage1(row)(7) := in(7)
   }
 
-  // Stage 2: Multiply (out[n] = sum(in[k] * coeff[n][k]))
-  // 注意：這是 1D IDCT，對每一行做變換
-  for(r <- 0 until 8) {       // Row
-    for(n <- 0 until 8) {     // Output Index
-      for(k <- 0 until 8) {   // Input Index (Frequency)
-        stage2_mul(r)(n)(k) := mul(stage1_in(r)(k), coeffs(n)(k))
-      }
-    }
+  // ---------------------------------------------------------
+  // [Stage 2] Pre-calculation 
+  // ---------------------------------------------------------
+  for (row <- 0 until 8) {
+    val s0 = stage1(row) 
+    stage2(row)(0) := s0(0)
+    stage2(row)(1) := s0(1)
+    stage2(row)(2) := s0(2)
+    stage2(row)(3) := s0(3)
+    stage2(row)(4) := s0(4) +& s0(7)
+    stage2(row)(5) := s0(5) -& s0(6)
+    stage2(row)(6) := s0(5) +& s0(6)
+    stage2(row)(7) := s0(4) -& s0(7)
   }
 
-  // Stage 3: Adder Tree L1 (8 -> 4)
-  for(r <- 0 until 8; n <- 0 until 8) {
-    stage3_sum1(r)(n)(0) := stage2_mul(r)(n)(0) +& stage2_mul(r)(n)(1)
-    stage3_sum1(r)(n)(1) := stage2_mul(r)(n)(2) +& stage2_mul(r)(n)(3)
-    stage3_sum1(r)(n)(2) := stage2_mul(r)(n)(4) +& stage2_mul(r)(n)(5)
-    stage3_sum1(r)(n)(3) := stage2_mul(r)(n)(6) +& stage2_mul(r)(n)(7)
+  // ---------------------------------------------------------
+  // [Stage 3] Butterfly 1 
+  // ---------------------------------------------------------
+  for (row <- 0 until 8) {
+    val s1 = stage2(row)
+    stage3(row)(0) := s1(0) +& s1(1)
+    stage3(row)(1) := s1(0) -& s1(1)
+    stage3(row)(2) := s1(2) -& s1(3)
+    stage3(row)(3) := s1(2) +& s1(3)
+    stage3(row)(4) := -s1(4) +& s1(5)
+    stage3(row)(5) := s1(4) +& s1(5)
+    stage3(row)(6) := s1(6)
+    stage3(row)(7) := s1(7)
   }
 
-  // Stage 4: Adder Tree L2 (4 -> 2)
-  for(r <- 0 until 8; n <- 0 until 8) {
-    stage4_sum2(r)(n)(0) := stage3_sum1(r)(n)(0) +& stage3_sum1(r)(n)(1)
-    stage4_sum2(r)(n)(1) := stage3_sum1(r)(n)(2) +& stage3_sum1(r)(n)(3)
+  // ---------------------------------------------------------
+  // [Stage 4] Rotation Multiply 
+  // ---------------------------------------------------------
+  for (row <- 0 until 8) {
+    val s2 = stage3(row)
+    stage4(row)(0) := s2(0)
+    stage4(row)(1) := s2(1)
+    stage4(row)(2) := s2(2)
+    stage4(row)(5) := s2(5)
+    
+    stage4(row)(3) := ((s2(3) * C4) +& 2048.S >> 12).asSInt
+    stage4(row)(4) := ((s2(4) * C4) +& 2048.S >> 12).asSInt
+    
+    stage4(row)(6) := ((s2(6) * C6) +& 2048.S >> 12).asSInt
+    stage4(row)(7) := ((s2(7) * C2) +& 2048.S >> 12).asSInt
+    
+    stage4_rot_cross(row)(0) := ((s2(6) * C2) +& 2048.S >> 12).asSInt
+    stage4_rot_cross(row)(1) := ((s2(7) * C6) +& 2048.S >> 12).asSInt
   }
 
-  // Stage 5: Adder Tree L3 (2 -> 1)
-  for(r <- 0 until 8; n <- 0 until 8) {
-    stage5_out(r)(n) := stage4_sum2(r)(n)(0) +& stage4_sum2(r)(n)(1)
+  // ---------------------------------------------------------
+  // [Stage 5] Rotation Add 
+  // ---------------------------------------------------------
+  for (row <- 0 until 8) {
+    val s3 = stage4(row)
+    val s3_cross = stage4_rot_cross(row)
+
+    // Pass-through
+    stage5(row)(0) := s3(0)
+    stage5(row)(1) := s3(1)
+    stage5(row)(2) := s3(2)
+    stage5(row)(3) := s3(3)
+    stage5(row)(4) := s3(4)
+    stage5(row)(5) := s3(5)
+
+    stage5(row)(6) := -s3(6) +& s3(7)
+    stage5(row)(7) := s3_cross(0) +& s3_cross(1)
   }
 
-  // Stage 6-8: Pass
-  stage6 := stage5_out
-  stage7 := stage6
-  stage8 := stage7
+  // ---------------------------------------------------------
+  // [Stage 6] Butterfly 2
+  // ---------------------------------------------------------
+  for (row <- 0 until 8) {
+    val s4 = stage5(row)
+    
+    stage6(row)(0) := s4(0)
+    stage6(row)(1) := s4(1)
+    stage6(row)(2) := s4(2) -& s4(3)
+    stage6(row)(3) := s4(3)
+    stage6(row)(4) := s4(4)
+    stage6(row)(5) := s4(5) -& s4(7)
+    stage6(row)(6) := s4(6)
+    stage6(row)(7) := -s4(4) +& s4(7) //
+  }
+
+  // ---------------------------------------------------------
+  // [Stage 7] Butterfly 3 
+  // ---------------------------------------------------------
+  for (row <- 0 until 8) {
+    val s5 = stage6(row)
+    
+    stage7(row)(0) := s5(0) +& s5(3)
+    stage7(row)(1) := s5(1) +& s5(2)
+    stage7(row)(2) := s5(1) -& s5(2)
+    stage7(row)(3) := s5(0) -& s5(3)
+    stage7(row)(4) := s5(4) +& s5(6)
+    stage7(row)(5) := s5(5)
+    stage7(row)(6) := s5(6)
+    stage7(row)(7) := s5(7)
+  }
+
+  // ---------------------------------------------------------
+  // [Stage 8] Output 
+  // ---------------------------------------------------------
+  for (row <- 0 until 8) {
+    val s6 = stage7(row)
+    
+    stage8(row)(0) := s6(0) +& s6(7)
+    stage8(row)(7) := s6(0) -& s6(7)
+    stage8(row)(1) := s6(1) +& s6(6)
+    stage8(row)(6) := s6(1) -& s6(6)
+    stage8(row)(2) := s6(2) +& s6(5)
+    stage8(row)(5) := s6(2) -& s6(5)
+    stage8(row)(3) := s6(3) +& s6(4)
+    stage8(row)(4) := s6(3) -& s6(4)
+  }
 }

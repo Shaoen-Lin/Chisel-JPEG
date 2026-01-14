@@ -8,115 +8,163 @@ import java.io._
 import java.nio.file.{Files, Paths}
 
 class JPEGDecodeChiselTest extends AnyFlatSpec with ChiselScalatestTester {
-    behavior of "JPEG Decoder Debugger"
 
-    // ---------------------------------------------------------
-    // 寫檔工具 (不變)
-    // ---------------------------------------------------------
-    def createWriter(path: String): BufferedWriter = {
-        val file = new File(path)
-        Option(file.getParentFile).foreach(_.mkdirs())
-        new BufferedWriter(new FileWriter(file), 65536) 
-    }
+    it should "stream REAL JPEG bytes and Dump Files for ALL Components" in {
+        val p = JPEGParams() 
+        val baseDir = "hw_output/TopFullDecode"
+        val components = Seq("Y", "Cb", "Cr") 
 
-    def write2D(writer: BufferedWriter, cycle: Int, name: String, data: Seq[Seq[BigInt]]): Unit = {
-        writer.write(s"--- Cycle $cycle ($name) ---\n")
-        data.foreach { row => writer.write(row.map(v => f"$v%6d").mkString(" ")) ; writer.write("\n") }
-        writer.write("\n")
-    }
-
-    // ---------------------------------------------------------
-    // 主測試邏輯
-    // ---------------------------------------------------------
-    it should "Debug: Check why Hardware is STUCK" in {
-        val p = JPEGParams()
-        val baseDir = "hw_output/Debug"
+        def createWriter(path: String): BufferedWriter = {
+            val file = new File(path)
+            Option(file.getParentFile).foreach(_.mkdirs())
+            new BufferedWriter(new FileWriter(file))
+        }
         
-        // 只開一個 Writer 檢查 IDCT 輸出就好
-        val writer = createWriter(s"$baseDir/pixel_out_debug.txt")
+        val writers = components.indices.map { i =>
+            val compName = components(i)
+            i -> Map(
+                "huffman"-> createWriter(s"$baseDir/$compName/dump_huffman_stream.txt"),
+                "rle"    -> createWriter(s"$baseDir/$compName/dump_rle.txt"),
+                "delta"  -> createWriter(s"$baseDir/$compName/dump_delta.txt"),
+                "zigzag" -> createWriter(s"$baseDir/$compName/dump_zigzag.txt"),
+                "quant"  -> createWriter(s"$baseDir/$compName/dump_quant.txt"),
+                "idct"   -> createWriter(s"$baseDir/$compName/dump_idct.txt")
+            )
+        }.toMap
 
-        try {
-            // [嚴重警告] 這裡絕對不要加 WriteVcdAnnotation，除非你想再等 1.5 小時
-            test(new JPEGDecodeChisel(p)) { dut =>
-                
-                dut.clock.setTimeout(50000)
+        def write2D(writer: BufferedWriter, cycle: Int, name: String, data: Seq[Seq[BigInt]]): Unit = {
+            writer.write(s"--- Cycle $cycle ($name) ---\n")
+            data.foreach { row => writer.write(row.map(v => f"$v%6d").mkString(" ") + "\n") }
+            writer.write("\n")
+            writer.flush() 
+        }
+        
+        def write1DAsGrid(writer: BufferedWriter, cycle: Int, name: String, data: Seq[BigInt]): Unit = {
+            writer.write(s"--- Cycle $cycle ($name) ---\n")
+            val rows = data.grouped(8)
+            rows.foreach { row => writer.write(row.map(v => f"$v%6d").mkString(" ") + "\n") }
+            writer.write("\n")
+            writer.flush() 
+        }
 
-                // 1. 讀檔
-                val inputStreamFile = "hw_output/final_encoded.jpg" 
-                var byteStream: Seq[Int] = Seq()
-                try {
+        test(new JPEGDecodeChisel(p)) { dut =>
+            dut.clock.setTimeout(500000) 
+
+            println("\n=== [System Test] Starting Full Decode ===")
+            
+            val inputStreamFile = "hw_output/final_encoded.jpg" 
+            var byteStream: Seq[Int] = Seq()
+
+            try {
+                if (Files.exists(Paths.get(inputStreamFile))) {
                     val byteArray = Files.readAllBytes(Paths.get(inputStreamFile))
                     byteStream = byteArray.map(_.toInt & 0xFF).toSeq
-                    println(s"[Info] Loaded ${byteStream.length} bytes.")
-                    if (byteStream.length < 100) println("[Warning] File size is suspiciously small!")
-                } catch {
-                    case e: Exception => 
-                        println(s"[Error] Cannot read file: ${e.getMessage}")
-                        byteStream = Seq(0xFF, 0xD8, 0xFF, 0xE0) 
+                    println(s"[Info] Loaded ${byteStream.length} bytes from $inputStreamFile.")
+                } else {
+                    println(s"[Error] File not found: $inputStreamFile. Using Dummy Data.")
+                    byteStream = Seq(0xFF, 0xD8, 0xFF, 0xE0) 
                 }
-
-                println("=== FAST Simulation Started ===")
-                var ptr = 0
-                var cycles = 0
-                val totalBytes = byteStream.length
-                var finishCounter = 0 
-                var hasOutput = false
-
-                // 2. 模擬迴圈
-                while (finishCounter < 2000) { // 等待結束的時間縮短，因為如果是死路，等再久也沒用
-                    dut.clock.step()
-                    cycles += 1
-
-                    // --- Input Logic ---
-                    if (ptr < totalBytes) {
-                        dut.io.streamIn.valid.poke(true.B)
-                        dut.io.streamIn.bits.poke(byteStream(ptr).U)
-                        // 假設沒有 Ready 訊號，若有請自行加入
-                        // if (dut.io.streamIn.ready.peek().litToBoolean) ptr += 1
-                        ptr += 1 
-                    } else {
-                        dut.io.streamIn.valid.poke(false.B)
-                        dut.io.streamIn.bits.poke(0.U)
-                        finishCounter += 1
-                    }
-
-                    // --- Debug Monitor (關鍵!) ---
-                    
-                    // 1. 檢查有沒有任何 Valid 訊號曾經變高過？
-                    val rleValid = dut.io.dbg_rle_out.valid.peek().litToBoolean
-                    val idctValid = dut.io.pixelOut.valid.peek().litToBoolean
-
-                    if (rleValid) println(s"[DEBUG] Cycle $cycles: RLE Output Valid!")
-                    if (idctValid) {
-                        println(s"[Success] Cycle $cycles: IDCT Output Valid! (Data is coming out)")
-                        hasOutput = true
-                        write2D(writer, cycles, "Pixel", dut.io.pixelOut.bits.peek().map(_.map(_.litValue)))
-                    }
-
-                    // 2. 每 1000 cycle 回報一次，讓我們知道它沒死
-                    if (cycles % 1000 == 0) {
-                        val currentComp = dut.io.dbg_component.peek().litValue
-                        println(s"[Status] Cycle: $cycles | InputPtr: $ptr/$totalBytes | Component: $currentComp")
-                        // 如果你有把 Parser 的 state 接出來，可以在這裡 peek
-                        // println(s"Parser State: ${dut.io.dbg_state.peek().litValue}") 
-                    }
-                }
-
-                println(s"=== Simulation Finished at Cycle $cycles ===")
-                if (!hasOutput) {
-                    println("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!")
-                    println("[ERROR] No output generated. The hardware is likely stuck.")
-                    println("Possible causes:")
-                    println("1. Header Parsing failed (Input file issue?).")
-                    println("2. Input Driver is too fast (Missing `ready` check?).")
-                    println("3. Logic bug in Marker Parser.")
-                    println("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!")
-                }
+            } catch {
+                case e: Exception => println(s"[Error] Exception reading file: ${e.getMessage}")
             }
-        } finally {
-            writer.flush()
-            writer.close()
-            println("File closed.")
+
+            var ptr = 0
+            var cycles = 0
+            val totalBytes = byteStream.length
+            
+            val expectedBlocks = 3 
+            
+            var cntRLE = 0; var cntDelta = 0; var cntZigzag = 0; var cntQuant = 0; var cntIDCT = 0 
+            
+            var prevRleValid = false; var prevDeltaValid = false
+            var prevZigzagValid = false; var prevQuantValid = false; var prevPixelValid = false
+
+            val maxCycles = 300000 
+
+            while (cntIDCT < expectedBlocks && cycles < maxCycles) { 
+                dut.clock.step()
+                cycles += 1
+
+                if (ptr < totalBytes) {
+                    dut.io.streamIn.valid.poke(true.B)
+                    dut.io.streamIn.bits.poke(byteStream(ptr).U)
+                    ptr += 1
+                } else {
+                    dut.io.streamIn.valid.poke(false.B)
+                }
+
+                val currComp = dut.io.dbg_component.peek().litValue.toInt
+                val huffWriter = writers(currComp)("huffman")
+
+                if (dut.io.dbg_huffman_dc.valid.peek().litToBoolean) {
+                    val dcVal = dut.io.dbg_huffman_dc.bits.peek().litValue
+                    huffWriter.write(s"$dcVal\n")
+                    huffWriter.flush()
+                }
+
+                if (dut.io.dbg_huffman_ac.valid.peek().litToBoolean) {
+                    val run = dut.io.dbg_huffman_ac.bits.run.peek().litValue
+                    val value = dut.io.dbg_huffman_ac.bits.value.peek().litValue
+                    huffWriter.write(s"$run $value\n")
+                    huffWriter.flush()
+                }
+
+                val currRleValid = dut.io.dbg_rle_out.valid.peek().litToBoolean
+                if (currRleValid && !prevRleValid) {
+                    val compIdx = cntRLE % 3
+                    write1DAsGrid(writers(compIdx)("rle"), cycles, "RLE Output", dut.io.dbg_rle_out.bits.peek().map(_.litValue))
+                    cntRLE += 1
+                }
+                prevRleValid = currRleValid
+
+                // --- 4. Delta (DPCM) ---
+                val currDeltaValid = dut.io.dbg_delta_out.valid.peek().litToBoolean
+                if (currDeltaValid && !prevDeltaValid) {
+                    val compIdx = cntDelta % 3
+                    write1DAsGrid(writers(compIdx)("delta"), cycles, "Delta/DPCM Output", dut.io.dbg_delta_out.bits.peek().map(_.litValue))
+                    cntDelta += 1
+                }
+                prevDeltaValid = currDeltaValid
+
+                // --- 5. ZigZag ---
+                val currZigzagValid = dut.io.dbg_zigzag_out.valid.peek().litToBoolean
+                if (currZigzagValid && !prevZigzagValid) {
+                    val compIdx = cntZigzag % 3 
+                    write2D(writers(compIdx)("zigzag"), cycles, "Zigzag Output", dut.io.dbg_zigzag_out.bits.peek().map(_.map(_.litValue)))
+                    cntZigzag += 1
+                }
+                prevZigzagValid = currZigzagValid
+
+                // --- 6. Quantization ---
+                val currQuantValid = dut.io.dbg_quant_out.valid.peek().litToBoolean
+                if (currQuantValid && !prevQuantValid) {
+                    val compIdx = cntQuant % 3
+                    write2D(writers(compIdx)("quant"), cycles, "Inverse Quant Output", dut.io.dbg_quant_out.bits.peek().map(_.map(_.litValue)))
+                    cntQuant += 1
+                }
+                prevQuantValid = currQuantValid
+
+                // --- 7. IDCT (Pixel) ---
+                val currPixelValid = dut.io.pixelOut.valid.peek().litToBoolean
+                if (currPixelValid && !prevPixelValid) {
+                    val compIdx = cntIDCT % 3
+                    val w = writers(compIdx)
+                    write2D(w("idct"), cycles, "Final Pixel Output", dut.io.pixelOut.bits.peek().map(_.map(_.litValue)))
+                    
+                    println(s"[Testbench] SUCCESS: Block #$cntIDCT (Comp ${components(compIdx)}) decoded at cycle $cycles")
+                    cntIDCT += 1
+                }
+                prevPixelValid = currPixelValid
+            }
+            
+            println(s"\n=== Simulation Stopped at Cycle $cycles ===")
+            println(s"Decoded Blocks: $cntIDCT / $expectedBlocks")
+            
+            if (cntIDCT < expectedBlocks) {
+                 println("[Warning] Simulation finished but not all blocks were decoded. Check if maxCycles is too small or pipeline stalled.")
+            }
+
+            writers.values.foreach(map => map.values.foreach(_.close()))
         }
     }
 }

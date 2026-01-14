@@ -7,17 +7,11 @@ import scala.math._
 
 class DCTChiselTest extends AnyFlatSpec with ChiselScalatestTester {
 
-  /**
-    * 標準 AAN Post-Scaling Factor
-    */
   def getAANScaleFactor(k: Int): Double = {
     if (k == 0) 1.0 / (2.0 * sqrt(2.0))
     else 1.0 / (4.0 * cos(k * Pi / 16.0))
   }
 
-  /**
-    * 計算硬體與軟體 Golden Model 之間的比例關係
-    */
   def getRatio(u: Int, v: Int): Double = {
     val alphaU = if (u == 0) floor((1.0 / sqrt(2)) * 100) else 100
     val alphaV = if (v == 0) floor((1.0 / sqrt(2)) * 100) else 100
@@ -32,15 +26,11 @@ class DCTChiselTest extends AnyFlatSpec with ChiselScalatestTester {
     sw_gain_rel_std * getAANScaleFactor(u) * getAANScaleFactor(v)
   }
 
-  /**
-    * 執行 2D DCT 硬體測試核心邏輯
-    */
   def doDCTChiselTest(data: Seq[Seq[Int]]): Unit = {
     test(new DCTChisel) { dut =>
       val jpegEncoder = new jpegEncode(false, List.empty, 0)
       val expectedDoubles: Seq[Seq[Double]] = jpegEncoder.DCT(data)
 
-      // 1. 輸入矩陣資料
       dut.io.in.valid.poke(true.B)
       for (i <- 0 until 8) {
         for (j <- 0 until 8) {
@@ -51,7 +41,6 @@ class DCTChiselTest extends AnyFlatSpec with ChiselScalatestTester {
       dut.clock.step()
       dut.io.in.valid.poke(false.B)
 
-      // 2. 等待運算完成 (FSM 狀態機跳轉)
       var cycles = 0
       val timeout = 100
       while (!dut.io.dctOut.valid.peek().litToBoolean && cycles < timeout) {
@@ -65,32 +54,22 @@ class DCTChiselTest extends AnyFlatSpec with ChiselScalatestTester {
 
       dut.io.dctOut.valid.expect(true.B)
 
-      // 3. 驗證輸出結果
       var errors = 0
       for (i <- 0 until 8) {
         for (j <- 0 until 8) {
           val hwVal = dut.io.dctOut.bits(i)(j).peek().litValue.toInt
 
-          /**
-            * [座標對應修正]
-            * SW(j)(i) 對應 HW(i)(j) 的轉置關係
-            */
           val swRow = j
           val swCol = i
 
           val swValRaw = expectedDoubles(swRow)(swCol)
           val ratio = getRatio(swRow, swCol)
 
-          // 計算預期硬體整數值
           val expectedHWDouble = swValRaw / ratio
           val expectedHW = round(expectedHWDouble).toInt
 
           val diff = abs(hwVal - expectedHW)
 
-          /**
-            * [容忍度設定]
-            * 絕對誤差 18，或相對誤差 5%
-            */
           val tolerance = max(18, abs(expectedHW) * 0.05).toInt
 
           if (diff > tolerance) {
@@ -109,7 +88,6 @@ class DCTChiselTest extends AnyFlatSpec with ChiselScalatestTester {
     }
   }
 
-  // --- 測試案例定義 ---
   behavior of "DCTChisel"
 
   it should "compute DCT correctly for in1" in { doDCTChiselTest(DCTData.in1) }

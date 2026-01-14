@@ -19,10 +19,8 @@ class RLEChiselDecode(p: JPEGParams) extends Module {
 
     val stateReg = RegInit(RLEDecodingState.idle)
     
-    // --- 修正 1: 加入輸入資料的暫存器 (Latch) ---
     val dataReg = Reg(Vec(p.maxOutRLE, SInt(16.W)))
     val lengthReg = RegInit(0.U(8.W))
-    // ------------------------------------------
 
     val outputReg = RegInit(VecInit(Seq.fill(p.totalElements)(0.S(16.W))))
     val inIdx = RegInit(0.U(8.W))
@@ -35,7 +33,6 @@ class RLEChiselDecode(p: JPEGParams) extends Module {
     switch(stateReg) {
         is(RLEDecodingState.idle) {
             when(io.in.valid) {
-                // --- 修正 2: 在 Valid 當下把資料存起來 ---
                 dataReg := io.in.bits.data
                 lengthReg := io.in.bits.length
                 
@@ -47,7 +44,6 @@ class RLEChiselDecode(p: JPEGParams) extends Module {
                     outputReg(i) := 0.S
                 }
                 
-                // 這裡要檢查傳進來的 length (注意：如果 length 是 0，直接 done)
                 when(io.in.bits.length === 0.U) {
                     stateReg := RLEDecodingState.done
                 }
@@ -55,7 +51,6 @@ class RLEChiselDecode(p: JPEGParams) extends Module {
         }
 
         is(RLEDecodingState.process) {
-            // --- 修正 3: 使用內部的 Reg 進行運算，而不是 io.in ---
             when(inIdx < lengthReg) {
                 val run = dataReg(inIdx)
                 val value = dataReg(inIdx + 1.U)
@@ -84,7 +79,6 @@ class DeltaChiselDecode(p: JPEGParams) extends Module {
         val out = Valid(Vec(p.totalElements, SInt(16.W)))
     })
 
-    val prevDC = RegInit(0.S(16.W))
     val outValid = RegNext(io.in.valid)
     val outData = RegInit(VecInit(Seq.fill(p.totalElements)(0.S(16.W))))
 
@@ -92,14 +86,6 @@ class DeltaChiselDecode(p: JPEGParams) extends Module {
     io.out.bits := outData
 
     when(io.in.valid) {
-        val diff = io.in.bits.data(0)
-        val restoredDC = diff + prevDC
-        
-        outData(0) := restoredDC
-        prevDC := restoredDC
-
-        for (i <- 1 until p.totalElements) {
-            outData(i) := io.in.bits.data(i)
-        }
+        outData := io.in.bits.data
     }
 }

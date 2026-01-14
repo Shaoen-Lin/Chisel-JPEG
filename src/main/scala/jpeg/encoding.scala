@@ -26,9 +26,6 @@ object EncodingState extends ChiselEnum {
     val idle, encode = Value
 }
 
-/** * Performs Run Length Encoding (JPEG Special Version: Zero-Run-Length)
-  * Logic: Skips DC (index 0), counts consecutive Zeros for AC (index 1~63).
-  */
 class RLEChiselEncode(p: JPEGParams) extends Module {
     val io = IO(new Bundle {
         val in = Flipped(Valid(new Bundle{
@@ -57,7 +54,8 @@ class RLEChiselEncode(p: JPEGParams) extends Module {
 
     val lenCounter = RegInit(0.U(log2Ceil(p.maxOutRLE+1).W))
 
-    io.out.valid := outValid
+    io.out.valid := RegNext(outValid, false.B)
+    
     io.out.bits := outputReg
     io.length.valid := lenValid
     io.length.bits := lenCounter
@@ -107,15 +105,13 @@ class RLEChiselEncode(p: JPEGParams) extends Module {
                 
                 outValid := true.B
                 lenValid := true.B
+
                 stateReg := EncodingState.idle
             }
         }
     }
 }
 
-/** Performs Delta Encoding (DPCM)
-  * Logic: Only calculates difference for DC (index 0). One cycle latency.
-  */
 class DeltaChiselEncode(p: JPEGParams) extends Module {
     val io = IO(new Bundle {
         val in = Flipped(Valid(new Bundle{
@@ -128,43 +124,33 @@ class DeltaChiselEncode(p: JPEGParams) extends Module {
     val stateReg = RegInit(EncodingState.idle)
     val outValid = RegInit(false.B)
     val outputReg = RegInit(VecInit(Seq.fill(p.totalElements)(0.S(16.W)))) 
-    
-    // 用來儲存上一個 Block 的 DC 值
     val prevDC = RegInit(0.S(32.W))
 
     io.state := stateReg
-    io.out.valid := outValid
+    io.out.valid := RegNext(outValid, false.B)
     io.out.bits := outputReg
 
     switch(stateReg){
         is(EncodingState.idle){
             outValid := false.B
             
-            when(io.in.valid){ // 這裡直接用 valid，不要用 fire
-                // 1. 馬上計算差值
+            when(io.in.valid){ 
                 val currentDC = io.in.bits.data(0)
                 val diff = currentDC - prevDC
                 
-                // 2. 更新輸出
                 outputReg(0) := diff.asSInt
                 
-                // 3. 清空其他位置 (確保乾淨)
                 for(i <- 1 until p.totalElements) {
-                    outputReg(i) := 0.S
+                    outputReg(i) := io.in.bits.data(i).asSInt
                 }
                 
-                // 4. 更新 prevDC 給下一次用
                 prevDC := currentDC
-                
-                // 直接進入完成狀態
                 stateReg := EncodingState.encode
             }
         }
 
         is(EncodingState.encode){
-            // 一個 Cycle 後直接發出 Valid，不用跑迴圈
             outValid := true.B
-            // printf(p"[Delta] Outputting DC Diff = ${outputReg(0)}\n")
             stateReg := EncodingState.idle
         }
     }

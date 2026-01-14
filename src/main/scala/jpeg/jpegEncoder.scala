@@ -43,7 +43,6 @@ class JPEGEncodeChisel(p: JPEGParams) extends Module {
     val dctModuleY = Module(new DCTChisel)
     val quantModuleY = Module(new QuantizationChisel(p.copy(qtChoice = 1)))
     val zigzagModuleY = Module(new ZigZagChisel(p))
-    // [新增] Huffman 模組
     val huffmanY = Module(new HuffmanStreamEncoder(p))
 
     dctModuleY.io.in.valid := io.in.valid
@@ -57,7 +56,6 @@ class JPEGEncodeChisel(p: JPEGParams) extends Module {
     val rleY = Module(new RLEChiselEncode(p))
     val deltaY = Module(new DeltaChiselEncode(p))
     
-    // Edge Detector (保留你的修正)
     val zigzagY_valid_prev = RegNext(zigzagModuleY.io.zigzagOut.valid, false.B)
     val zigzagY_valid_edge = zigzagModuleY.io.zigzagOut.valid && !zigzagY_valid_prev
     
@@ -66,19 +64,32 @@ class JPEGEncodeChisel(p: JPEGParams) extends Module {
     deltaY.io.in.valid := zigzagY_valid_edge
     deltaY.io.in.bits.data := zigzagModuleY.io.zigzagOut.bits
 
-    // [新增] 連接 Huffman
-    // 當 RLE 輸出有效時，啟動 Huffman (此時 Delta 肯定也好了)
-    huffmanY.io.valid := rleY.io.out.valid
-    huffmanY.io.isLuminance := true.B
-    huffmanY.io.dcDiff := deltaY.io.out.bits(0) // Delta 只取 index 0
-    huffmanY.io.acRLE := rleY.io.out.bits
-
-    // 輸出連接
-    io.bitstreamY := huffmanY.io.out
+    val latch_deltaY = RegInit(0.S(16.W))
     
-    // [關鍵] Done 訊號改由 Huffman 決定 (因為它是最後一關)
-    io.doneY := huffmanY.io.done
+    when(deltaY.io.out.valid) {  
+        latch_deltaY := deltaY.io.out.bits(0)
+    }
 
+    // --- Buffer Stage ---
+    val buffer_rleY   = Reg(Vec(p.maxOutRLE, SInt(16.W)))
+    val buffer_deltaY = Reg(SInt(16.W))
+    val huffman_start_pulseY = RegInit(false.B)
+
+    when(rleY.io.out.valid) {
+        buffer_rleY   := rleY.io.out.bits
+        buffer_deltaY := latch_deltaY  
+        huffman_start_pulseY := true.B
+    }.otherwise {
+        huffman_start_pulseY := false.B
+    }
+
+    huffmanY.io.valid       := huffman_start_pulseY
+    huffmanY.io.isLuminance := true.B
+    huffmanY.io.dcDiff      := buffer_deltaY  
+    huffmanY.io.acRLE       := buffer_rleY   
+
+    io.bitstreamY := huffmanY.io.out
+    io.doneY := huffmanY.io.done
     io.dctOutY := dctModuleY.io.dctOut.bits
     io.quantOutY := quantModuleY.io.out.bits
     io.zigzagOutY := zigzagModuleY.io.zigzagOut.bits
@@ -90,7 +101,6 @@ class JPEGEncodeChisel(p: JPEGParams) extends Module {
     val dctModuleCb = Module(new DCTChisel)
     val quantModuleCb = Module(new QuantizationChisel(pCb))
     val zigzagModuleCb = Module(new ZigZagChisel(p))
-    // [新增]
     val huffmanCb = Module(new HuffmanStreamEncoder(p))
 
     dctModuleCb.io.in.valid := io.in.valid
@@ -112,15 +122,29 @@ class JPEGEncodeChisel(p: JPEGParams) extends Module {
     deltaCb.io.in.valid := zigzagCb_valid_edge
     deltaCb.io.in.bits.data := zigzagModuleCb.io.zigzagOut.bits
 
-    // [新增] 連接 Huffman
-    huffmanCb.io.valid := rleCb.io.out.valid
-    huffmanCb.io.isLuminance := false.B // Chrominance
-    huffmanCb.io.dcDiff := deltaCb.io.out.bits(0)
-    huffmanCb.io.acRLE := rleCb.io.out.bits
+    val r_deltaCb = RegInit(0.S(16.W))
+    val r_rleCb = Reg(Vec(p.maxOutRLE, SInt(16.W)))
+    val r_huffmanCb_valid = RegInit(false.B)
+
+    val buffer_rleCb   = Reg(Vec(p.maxOutRLE, SInt(16.W)))
+    val buffer_deltaCb = Reg(SInt(16.W))
+    val huffman_start_pulseCb = RegInit(false.B)
+
+    when(rleCb.io.out.valid) {
+        buffer_rleCb   := rleCb.io.out.bits
+        buffer_deltaCb := deltaCb.io.out.bits(0)
+        huffman_start_pulseCb := true.B
+    }.otherwise {
+        huffman_start_pulseCb := false.B
+    }
+
+    huffmanCb.io.valid       := huffman_start_pulseCb
+    huffmanCb.io.isLuminance := false.B
+    huffmanCb.io.dcDiff      := buffer_deltaCb
+    huffmanCb.io.acRLE       := buffer_rleCb
 
     io.bitstreamCb := huffmanCb.io.out
     io.doneCb := huffmanCb.io.done
-
     io.dctOutCb := dctModuleCb.io.dctOut.bits
     io.quantOutCb := quantModuleCb.io.out.bits
     io.zigzagOutCb := zigzagModuleCb.io.zigzagOut.bits
@@ -132,7 +156,6 @@ class JPEGEncodeChisel(p: JPEGParams) extends Module {
     val dctModuleCr = Module(new DCTChisel)
     val quantModuleCr = Module(new QuantizationChisel(pCr))
     val zigzagModuleCr = Module(new ZigZagChisel(p))
-    // [新增]
     val huffmanCr = Module(new HuffmanStreamEncoder(p))
 
     dctModuleCr.io.in.valid := io.in.valid
@@ -154,15 +177,25 @@ class JPEGEncodeChisel(p: JPEGParams) extends Module {
     deltaCr.io.in.valid := zigzagCr_valid_edge
     deltaCr.io.in.bits.data := zigzagModuleCr.io.zigzagOut.bits
 
-    // [新增] 連接 Huffman
-    huffmanCr.io.valid := rleCr.io.out.valid
-    huffmanCr.io.isLuminance := false.B // Chrominance
-    huffmanCr.io.dcDiff := deltaCr.io.out.bits(0)
-    huffmanCr.io.acRLE := rleCr.io.out.bits
+    val buffer_rleCr   = Reg(Vec(p.maxOutRLE, SInt(16.W)))
+    val buffer_deltaCr = Reg(SInt(16.W))
+    val huffman_start_pulseCr = RegInit(false.B)
+
+    when(rleCr.io.out.valid) {
+        buffer_rleCr   := rleCr.io.out.bits
+        buffer_deltaCr := deltaCr.io.out.bits(0)
+        huffman_start_pulseCr := true.B
+    }.otherwise {
+        huffman_start_pulseCr := false.B
+    }
+
+    huffmanCr.io.valid       := huffman_start_pulseCr
+    huffmanCr.io.isLuminance := false.B
+    huffmanCr.io.dcDiff      := buffer_deltaCr
+    huffmanCr.io.acRLE       := buffer_rleCr
 
     io.bitstreamCr := huffmanCr.io.out
     io.doneCr := huffmanCr.io.done
-
     io.dctOutCr := dctModuleCr.io.dctOut.bits
     io.quantOutCr := quantModuleCr.io.out.bits
     io.zigzagOutCr := zigzagModuleCr.io.zigzagOut.bits

@@ -124,7 +124,6 @@ class jpegEncode(decompress: Boolean, quantTable: List[List[Int]], encoding: Int
       *
       * @param matrix 8x8 matrix input of frequency values 
       */
-      // 請將此函式加入 class jpegEncode 中
       def IDCT(matrix: Seq[Seq[Int]]): Seq[Seq[Double]] = {
         val result = Array.ofDim[Double](8, 8)
        for (x <- 0 until 8) {
@@ -134,7 +133,6 @@ class jpegEncode(decompress: Boolean, quantTable: List[List[Int]], encoding: Int
               for (v <- 0 until 8) {
                val cu = if (u == 0) 1.0 / math.sqrt(2) else 1.0
                 val cv = if (v == 0) 1.0 / math.sqrt(2) else 1.0
-                // 這裡不需要 * 100，因為 math.cos 會給出精確的小數
                 val term = matrix(u)(v).toDouble * math.cos((2 * x + 1) * u * math.Pi / 16.0) * math.cos((2 * y + 1) * v * math.Pi / 16.0)
                 sum += cu * cv * term
               }
