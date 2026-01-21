@@ -29,12 +29,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java and SBT
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin' 
-          java-version: '8'       
-          cache: 'sbt'            
+          distribution: 'temurin'
+          java-version: '8'
+          cache: 'sbt'
+
+      - name: Setup SBT
+        uses: sbt/setup-sbt@v1
 
       - name: SBT Test
         run: sbt test
