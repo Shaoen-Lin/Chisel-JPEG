@@ -1,3 +1,22 @@
+# name: Continuous Integration
+
+# on: [push, pull_request]
+
+# jobs:
+#   ci:
+#     name: ci
+#     runs-on: ubuntu-latest
+#     steps:
+#       - name: Checkout
+#         uses: actions/checkout@v2
+#       - name: Setup Scala
+#         uses: olafurpg/setup-scala@v10
+#         with:
+#           java-version: adopt@1.8
+#       - name: Cache Scala
+#         uses: coursier/cache-action@v5
+#       - name: SBT Test
+#         run: sbt test
 name: Continuous Integration
 
 on: [push, pull_request]
@@ -8,12 +27,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v2
-      - name: Setup Scala
-        uses: olafurpg/setup-scala@v10
+        uses: actions/checkout@v4
+
+      - name: Setup Java and SBT
+        uses: actions/setup-java@v4
         with:
-          java-version: adopt@1.8
-      - name: Cache Scala
-        uses: coursier/cache-action@v5
+          distribution: 'temurin' 
+          java-version: '8'       
+          cache: 'sbt'            
+
       - name: SBT Test
         run: sbt test
