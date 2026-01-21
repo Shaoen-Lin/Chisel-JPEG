@@ -281,7 +281,7 @@ class HuffmanStreamEncoder(p: JPEGParams) extends Module {
     io.out.bits := outWord
     bitBuffer := nextBufferPop
     bitCount := nextCountPop
-    printf("[HW-Huff-Pop] Output: %x | Rem: %d\n", outWord, nextCountPop)
+    // printf("[HW-Huff-Pop] Output: %x | Rem: %d\n", outWord, nextCountPop)
   }
 
   val currentBuffer = Mux(needPop, nextBufferPop, bitBuffer)
@@ -296,7 +296,7 @@ class HuffmanStreamEncoder(p: JPEGParams) extends Module {
         idx := 0.U
         state := State.encodeDC
         
-        printf("\n[HW-Huff] Start Block. Luma=%d, DC=%d\n", io.isLuminance, io.dcDiff)
+        // printf("\n[HW-Huff] Start Block. Luma=%d, DC=%d\n", io.isLuminance, io.dcDiff)
       }
     }
     
@@ -351,7 +351,7 @@ class HuffmanStreamEncoder(p: JPEGParams) extends Module {
         val huffCode = acEncoder.io.out.bits
         val huffLen = acEncoder.io.out.length
         
-        printf("[HW-Huff] Emit EOB (Code=%x, Len=%d)\n", huffCode, huffLen)
+        // printf("[HW-Huff] Emit EOB (Code=%x, Len=%d)\n", huffCode, huffLen)
 
         bitBuffer := (currentBuffer << huffLen) | huffCode
         bitCount := currentCount + huffLen
@@ -374,7 +374,7 @@ class HuffmanStreamEncoder(p: JPEGParams) extends Module {
          
          io.out.bits := finalWord
          
-         printf("[HW-Huff-Pad] Padding: %x (Count=%d)\n", finalWord, bitCount)
+        //  printf("[HW-Huff-Pad] Padding: %x (Count=%d)\n", finalWord, bitCount)
          
          bitCount := 0.U
          state := State.finish
